@@ -60,33 +60,52 @@
     </div>
   </div>
 
-  <!-- Modal บันทึกการโอนเงินคืนให้ผู้สำรองจ่าย (Reimbursement Modal) -->
+  <!-- Modal บันทึกการโอนเงินคืน 2 รูปแบบ -->
   <div id="fundReimburseModal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-[60] hidden flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-emerald-500/50 rounded-2xl max-w-sm w-full shadow-2xl p-5">
       <div class="flex justify-between items-center mb-3">
         <div>
-          <h3 class="text-sm font-bold text-emerald-400">💸 โอนเงินกองกลางคืนผู้สำรองจ่าย</h3>
-          <p class="text-[10px] text-slate-400">ตัดยอดค้างโอนคืนเมื่อโอนเงินจากบัญชีกองกลางให้แล้ว</p>
+          <h3 class="text-sm font-bold text-emerald-400">💸 บันทึกการโอนเงินคืนเพื่อน</h3>
+          <p class="text-[10px] text-slate-400">เลือกได้ทั้งโอนจากกองกลาง หรือโอนคืนตรงระหว่างเพื่อน</p>
         </div>
         <button onclick="closeFundReimburseModal()" class="text-slate-400 hover:text-white text-lg">✕</button>
       </div>
       <div class="space-y-3">
         <div>
-          <label class="block text-xs text-slate-400 mb-1">โอนคืนให้ใคร?</label>
+          <label class="block text-xs text-slate-400 mb-1">รูปแบบการโอนคืน</label>
+          <select id="reimburseType" onchange="onReimburseTypeChange()" class="w-full bg-slate-800 rounded-xl p-2.5 text-xs text-slate-100 font-medium border border-slate-700 outline-none focus:border-emerald-500">
+            <option value="from_fund">🏦 โอนจากบัญชีกองกลางไปคืนเพื่อน</option>
+            <option value="direct">🤝 โอนคืนตรง ๆ ระหว่างเพื่อน (ระบุผู้จ่าย ➡️ ผู้รับ)</option>
+          </select>
+        </div>
+
+        <div id="reimburseTypeHelper" class="p-2.5 bg-slate-950/80 border border-slate-800 rounded-xl text-[11px] text-slate-300 leading-relaxed"></div>
+
+        <div id="reimburseFromWrapper" class="hidden">
+          <label class="block text-xs text-amber-300 mb-1">ใครเป็นคนโอนจ่าย? (ผู้จ่าย)</label>
+          <select id="reimburseFromMember" onchange="onReimburseMemberChange()" class="w-full bg-slate-800 rounded-xl p-2.5 text-sm text-slate-200 border border-amber-500/40 outline-none"></select>
+        </div>
+
+        <div>
+          <label class="block text-xs text-emerald-300 mb-1">โอนคืนให้ใคร? (ผู้รับเงินคืน)</label>
           <select id="reimburseToMember" onchange="onReimburseMemberChange()" class="w-full bg-slate-800 rounded-xl p-2.5 text-sm text-slate-200 border border-slate-700 outline-none"></select>
         </div>
+
         <div id="reimburseBankHint" class="hidden p-2.5 bg-slate-950/90 border border-slate-800 rounded-xl text-xs flex justify-between items-center">
           <div class="text-slate-300" id="reimburseBankText"></div>
           <button type="button" onclick="copyReimburseAcc()" class="text-[10px] bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded-lg font-medium">คัดลอกเลข</button>
         </div>
+
         <div>
           <label class="block text-xs text-slate-400 mb-1">จำนวนเงินที่โอนคืน (บาท)</label>
           <input type="number" step="any" id="reimburseAmount" placeholder="เช่น 300" class="w-full bg-slate-800 rounded-xl p-2.5 text-sm text-emerald-300 font-bold border border-slate-700 outline-none">
         </div>
+
         <div>
           <label class="block text-xs text-slate-400 mb-1">หมายเหตุ (ไม่บังคับ)</label>
           <input type="text" id="reimburseNote" placeholder="เช่น โอนคืนค่าของใช้เข้าบ้าน" class="w-full bg-slate-800 rounded-xl p-2.5 text-sm text-slate-200 border border-slate-700 outline-none">
         </div>
+
         <button onclick="triggerReimburseSlipUpload()" class="w-full bg-emerald-600 hover:bg-emerald-500 py-3 rounded-xl text-xs font-bold transition text-white flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-600/20">
           <span>📤</span> แนบสลิปโอนคืน & ยืนยันตัดยอด
         </button>
@@ -156,27 +175,32 @@
     </div>
   </div>
 
-  <!-- Modal จัดการประเภทบิลค่าใช้จ่ายประจำ -->
+  <!-- Modal จัดการประเภทบิลค่าใช้จ่ายประจำ (เพิ่มกำหนดวันชำระทุกเดือน) -->
   <div id="billCatModal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-[90] hidden flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-emerald-500/50 rounded-3xl max-w-sm w-full shadow-2xl p-6 relative overflow-hidden">
       <h3 class="text-base font-bold text-emerald-400 mb-1" id="billCatModalTitle">จัดการรายการบิลค่าใช้จ่ายประจำ</h3>
-      <p class="text-xs text-slate-400 mb-4">ระบุชื่อและรูปแบบการเรียกเก็บ</p>
+      <p class="text-xs text-slate-400 mb-4">ระบุชื่อ รูปแบบการเรียกเก็บ และวันครบกำหนดชำระ</p>
       <div class="space-y-3">
         <div>
           <label class="block text-xs text-slate-400 mb-1">ชื่อรายการค่าใช้จ่าย</label>
-          <input type="text" id="catNameInput" placeholder="เช่น ค่าเช่าบ้าน, ค่าส่วนกลาง" class="w-full bg-slate-950 rounded-xl p-3 text-sm text-slate-200 border border-slate-700 outline-none focus:border-emerald-500">
+          <input type="text" id="catNameInput" placeholder="เช่น ค่า Wi-Fi, ค่าเช่าบ้าน, ค่าไฟฟ้า" class="w-full bg-slate-950 rounded-xl p-3 text-sm text-slate-200 border border-slate-700 outline-none focus:border-emerald-500">
         </div>
         <div>
           <label class="block text-xs text-slate-400 mb-1">รูปแบบค่าใช้จ่าย</label>
           <select id="catIsFixedSelect" onchange="toggleCatDefaultAmountUI()" class="w-full bg-slate-950 rounded-xl p-3 text-sm text-slate-200 border border-slate-700 outline-none focus:border-emerald-500">
-            <option value="fixed">📌 ยอดคงที่ทุกเดือน (เช่น ค่าเช่า, ค่าเน็ต)</option>
+            <option value="fixed">📌 ยอดคงที่ทุกเดือน (เช่น ค่าเช่า, ค่า Wi-Fi)</option>
             <option value="variable">⚡ ผันแปรตามมิเตอร์/การใช้งาน (เช่น ค่าน้ำ, ค่าไฟ)</option>
           </select>
         </div>
         <div id="catDefaultAmountContainer">
           <label class="block text-xs text-slate-400 mb-1">ยอดเงินคงที่ประจำเดือน (บาท)</label>
-          <input type="number" id="catDefaultAmountInput" placeholder="เช่น 12000" class="w-full bg-slate-950 rounded-xl p-3 text-sm text-slate-200 border border-slate-700 outline-none focus:border-emerald-500">
+          <input type="number" id="catDefaultAmountInput" placeholder="เช่น 800" class="w-full bg-slate-950 rounded-xl p-3 text-sm text-slate-200 border border-slate-700 outline-none focus:border-emerald-500">
           <span class="text-[10px] text-slate-500 mt-0.5 block">*จะใส่เป็นยอดเริ่มต้นให้อัตโนมัติในทุกเดือน</span>
+        </div>
+        <div>
+          <label class="block text-xs text-amber-300 mb-1">📅 ครบกำหนดชำระทุกวันที่ของเดือน (1–31)</label>
+          <input type="number" min="1" max="31" id="catDueDayInput" placeholder="เช่น 28 (ปล่อยว่างถ้าไม่ต้องการแจ้งเตือน)" class="w-full bg-slate-950 rounded-xl p-3 text-sm text-amber-300 font-bold border border-amber-500/40 outline-none focus:border-amber-400">
+          <span class="text-[10px] text-slate-500 mt-0.5 block">*ระบบจะขึ้นแจ้งเตือนบนหน้าแรกเมื่อใกล้ถึงวันชำระ</span>
         </div>
       </div>
       <div class="flex gap-2 mt-5">
@@ -195,7 +219,7 @@
     </div>
   </div>
 
-  <!-- Modal ฝากกองกลาง (แยกประเภท: เติมกองกลางปกติ vs โอนมาเคลียร์ยอดติดลบ) -->
+  <!-- Modal ฝากกองกลาง -->
   <div id="fundDepositModal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-indigo-500/50 rounded-2xl max-w-sm w-full shadow-2xl p-4">
       <div class="flex justify-between items-center mb-3">
@@ -239,24 +263,23 @@
       <div class="space-y-3">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div>
-            <label class="block text-[11px] text-slate-400 mb-1">ใครเป็นคนซื้อ / ทำรายการ?</label>
+            <label class="block text-[11px] text-slate-400 mb-1">ใครเป็นคนซื้อ / ออกเงิน?</label>
             <select id="fundWithBuyer" class="w-full bg-slate-800 rounded-xl p-2 text-xs text-slate-200 border border-slate-700 outline-none"></select>
           </div>
           <div>
             <label class="block text-[11px] text-slate-400 mb-1">จ่ายเงินจากช่องทางไหน?</label>
             <select id="fundWithPaySource" class="w-full bg-slate-800 rounded-xl p-2 text-xs text-slate-200 border border-slate-700 outline-none">
-              <option value="auto">⚡ หักกองกลางที่มีก่อน (ถ้าไม่พอ=สำรองจ่าย)</option>
               <option value="personal">💳 ควักเงินส่วนตัวสำรองจ่าย 100% (รอโอนคืน)</option>
               <option value="fund">🏦 โอนจากบัญชีกองกลางโดยตรง</option>
+              <option value="auto">⚡ หักกองกลางที่มีก่อน (ถ้าไม่พอ=สำรองจ่าย)</option>
             </select>
           </div>
         </div>
 
-        <!-- กล่องรายการสินค้าในสลิป -->
         <div class="pt-2 border-t border-slate-800">
           <div class="flex justify-between items-center mb-2">
             <span class="text-xs font-bold text-rose-300 flex items-center gap-1">
-              <span>🛒</span> รายการสินค้าในใบเสร็จนี้
+              <span>🛒</span> รายการสินค้า/บิลในใบเสร็จนี้
             </span>
             <button type="button" onclick="addFundWithdrawItemRow()" class="text-[11px] bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded-lg font-medium transition shadow">
               + เพิ่มรายการ
@@ -266,7 +289,6 @@
           <div id="fundWithdrawItemsContainer" class="space-y-2 max-h-52 overflow-y-auto pr-1"></div>
         </div>
 
-        <!-- สรุปยอดรวมอัตโนมัติ -->
         <div class="p-3 bg-slate-950/80 rounded-xl border border-rose-900/30 flex justify-between items-center">
           <div>
             <span class="text-xs text-slate-400 block">ยอดรวมทุกรายการ:</span>
@@ -343,6 +365,18 @@
 
     <!-- ================= TAB 1: OVERVIEW ================= -->
     <div id="tab-overview" class="space-y-6">
+
+      <!-- กล่อง 🔔 แจ้งเตือนวันครบกำหนดชำระบิลประจำเดือน -->
+      <div id="billDueRemindersBox" class="hidden bg-slate-900/95 border border-amber-500/40 rounded-3xl p-5 shadow-xl space-y-3">
+        <div class="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800 pb-2.5">
+          <div class="flex items-center gap-2">
+            <span class="text-lg">🔔</span>
+            <h2 class="text-sm font-bold text-amber-300">แจ้งเตือนกำหนดชำระบิลประจำเดือน (<span id="reminderMonthText"></span>)</h2>
+          </div>
+          <button onclick="switchTab('admin')" class="text-[11px] text-slate-400 hover:text-amber-300 underline">⚙️ ตั้งวันครบกำหนด</button>
+        </div>
+        <div id="billDueRemindersList" class="space-y-2"></div>
+      </div>
       
       <!-- 1. บิลค่าบ้าน & แสดงอัตราหารรายบุคคล -->
       <div class="bg-gradient-to-br from-emerald-950/40 via-slate-900 to-slate-900 border border-emerald-500/30 rounded-3xl p-6 shadow-xl space-y-5">
@@ -373,10 +407,9 @@
         </div>
       </div>
 
-      <!-- 2. กองกลาง: แยกเงินกองกลางปกติ กับ ยอดสำรองจ่ายเกินกองกลาง ออกจากกัน 100% -->
+      <!-- 2. กองกลาง -->
       <div class="bg-gradient-to-br from-indigo-950/40 via-slate-900 to-slate-900 border border-indigo-500/30 rounded-3xl p-6 shadow-xl relative overflow-hidden space-y-5">
         
-        <!-- หัวข้อและปุ่มฝาก/เบิก/โอนคืน -->
         <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-indigo-500/20 pb-4">
           <div>
             <div class="text-sm font-bold text-indigo-300 flex items-center gap-1.5">
@@ -387,46 +420,43 @@
             </div>
           </div>
           <div class="flex flex-wrap gap-2 w-full sm:w-auto">
-            <button onclick="openFundDepositModal()" class="flex-1 sm:flex-initial bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-3.5 py-2.5 rounded-xl shadow-lg transition font-medium">+ โอนเข้า/เคลียร์ยอด</button>
+            <button onclick="openFundDepositModal()" class="flex-1 sm:flex-initial bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-3.5 py-2.5 rounded-xl shadow-lg transition font-medium">+ โอนเข้ากองกลาง</button>
             <button onclick="openFundWithdrawModal()" class="flex-1 sm:flex-initial bg-rose-700/80 hover:bg-rose-600 text-rose-100 text-xs px-3.5 py-2.5 rounded-xl shadow-lg transition font-medium">- ซื้อของ/เบิก</button>
-            <button onclick="openFundReimburseModal()" id="btnOpenReimburse" class="hidden flex-1 sm:flex-initial bg-emerald-600 hover:bg-emerald-500 text-white text-xs px-3.5 py-2.5 rounded-xl shadow-lg transition font-bold">💸 โอนคืนผู้สำรองจ่าย</button>
+            <button onclick="openFundReimburseModal('from_fund')" id="btnOpenReimburse" class="hidden flex-1 sm:flex-initial bg-emerald-600 hover:bg-emerald-500 text-white text-xs px-3.5 py-2.5 rounded-xl shadow-lg transition font-bold">💸 โอนคืนเพื่อน</button>
           </div>
         </div>
 
         <!-- แยกกล่อง 3 ส่วนชัดเจน -->
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <!-- กล่อง 1: เงินสดที่มีอยู่ในบัญชีกองกลาง -->
           <div class="bg-slate-950/75 border border-indigo-500/30 rounded-2xl p-4 flex flex-col justify-between shadow-inner">
             <div class="flex items-center justify-between">
-              <span class="text-xs font-bold text-indigo-300">🏦 เงินสดในบัญชี</span>
+              <span class="text-xs font-bold text-indigo-300">🏦 เงินสดในบัญชีจริง</span>
               <span class="text-[10px] px-2 py-0.5 rounded-full bg-indigo-950 text-indigo-300 border border-indigo-800">ยอดในแอป</span>
             </div>
             <div class="text-2xl font-black text-white mt-2" id="dashFundBankTotal">0 <span class="text-xs font-normal text-slate-400">บาท</span></div>
             <div class="text-[10px] text-slate-400 mt-1" id="dashFundBankSub">เงินที่อยู่ในบัญชีกองกลางตอนนี้</div>
           </div>
 
-          <!-- กล่อง 2: ยอดสำรองจ่ายส่วนตัว / ติดลบ (แยกไม่ปนกับเงินกองเก่า) -->
           <div id="dashFundDeficitCard" class="bg-slate-950/75 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between shadow-inner transition-all">
             <div class="flex items-center justify-between">
-              <span class="text-xs font-bold text-rose-400">🔴 ยอดสำรองจ่ายเกินกองกลาง</span>
+              <span class="text-xs font-bold text-rose-400">🔴 ยอดค้างโอนคืน</span>
               <span id="dashFundDeficitBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">ปกติ</span>
             </div>
             <div class="text-2xl font-black text-slate-500 mt-2" id="dashFundDeficit">0 <span class="text-xs font-normal">บาท</span></div>
-            <div class="text-[10px] text-slate-400 mt-1" id="dashFundDeficitSub">ไม่มีรายการสำรองจ่ายค้างคืน</div>
+            <div class="text-[10px] text-slate-400 mt-1" id="dashFundDeficitSub">ไม่มีรายการค้างโอนคืน</div>
           </div>
 
-          <!-- กล่อง 3: เงินกองกลางสุทธิที่ใช้ซื้อของต่อได้ -->
           <div class="bg-slate-950/75 border border-emerald-500/30 rounded-2xl p-4 flex flex-col justify-between shadow-inner">
             <div class="flex items-center justify-between">
               <span class="text-xs font-bold text-emerald-400">✨ เงินกองกลางใช้ได้จริง</span>
-              <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800">พร้อมใช้</span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800">สุทธิ</span>
             </div>
             <div class="text-2xl font-black text-emerald-300 mt-2" id="dashFundFreeCash">0 <span class="text-xs font-normal text-emerald-400/80">บาท</span></div>
-            <div class="text-[10px] text-slate-400 mt-1">หักเงินที่กันไว้โอนคืนออกแล้ว</div>
+            <div class="text-[10px] text-slate-400 mt-1">เงินสดในบัญชี หักยอดที่ต้องโอนคืนแล้ว</div>
           </div>
         </div>
 
-        <!-- แผงโหลดบาร์ & คำนวณเงินคืนเฉพาะส่วนที่สำรองจ่ายเกินกองกลาง (ไม่รวมเงินกองเก่า) -->
+        <!-- แผงโหลดบาร์ & คำนวณเงินคืนเฉพาะส่วนที่สำรองจ่ายเกินกองกลาง -->
         <div id="fundDeficitSettlementPanel" class="hidden bg-rose-950/25 border border-rose-500/40 rounded-2xl p-4 sm:p-5 space-y-4 shadow-lg">
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-rose-500/20 pb-3">
             <div>
@@ -443,10 +473,8 @@
             </div>
           </div>
 
-          <!-- กล่องสรุปชัดเจน: ต้องโอนคืนใครเท่าไหร่ -->
           <div id="reimbursementSummaryBox" class="p-3.5 bg-slate-950/90 border border-amber-500/40 rounded-2xl space-y-2"></div>
 
-          <!-- แถบโหลดบาร์ของสมาชิกแต่ละคน (เฉพาะเงินสำรองจ่าย + เงินโอนเคลียร์หนี้) -->
           <div id="fundDeficitBarsList" class="space-y-3"></div>
         </div>
 
@@ -465,7 +493,7 @@
           </div>
         </div>
 
-        <!-- รายการความเคลื่อนไหว (เรียงตามเวลาที่ขึ้นในสลิปจริง) -->
+        <!-- รายการความเคลื่อนไหว -->
         <div class="pt-1">
            <h4 class="text-xs text-slate-400 mb-2.5 flex justify-between items-center">
              <span class="font-medium text-slate-300">📋 ความเคลื่อนไหวกองกลาง (เรียงตามเวลาในสลิปจริง)</span>
@@ -624,12 +652,12 @@
         </button>
       </div>
 
-      <!-- 1.1 จัดการประเภทค่าใช้จ่ายประจำ -->
+      <!-- 1.1 จัดการประเภทค่าใช้จ่ายประจำ & วันครบกำหนดชำระ -->
       <div class="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4 shadow-xl">
         <div class="flex justify-between items-center border-b border-slate-800 pb-2">
           <div>
-            <h2 class="text-base font-bold text-slate-200">⚙️ ตั้งค่ารายการค่าใช้จ่ายประจำบ้าน (เพิ่ม/ลด/คงที่)</h2>
-            <p class="text-xs text-slate-400 mt-0.5">เพิ่มรายการบิล หรือกำหนดว่ารายการไหนคงที่ทุกเดือน</p>
+            <h2 class="text-base font-bold text-slate-200">⚙️ ตั้งค่ารายการค่าใช้จ่ายประจำบ้าน & วันครบกำหนดชำระ</h2>
+            <p class="text-xs text-slate-400 mt-0.5">เพิ่มรายการบิล กำหนดยอดคงที่ และตั้งวันแจ้งเตือนชำระของทุกเดือน</p>
           </div>
           <button onclick="openBillCatModal('new')" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition">
             + เพิ่มรายการบิลใหม่
@@ -722,10 +750,10 @@
     let currentMonth = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
     
     const defaultCategoriesPreset = {
-      'c_rent': { id: 'c_rent', name: 'ค่าเช่าบ้าน', isFixed: true, defaultAmount: 12000, color: '#6366f1', order: 1 },
-      'c_water': { id: 'c_water', name: 'ค่าน้ำประปา', isFixed: false, defaultAmount: 0, color: '#06b6d4', order: 2 },
-      'c_electric': { id: 'c_electric', name: 'ค่าไฟฟ้า', isFixed: false, defaultAmount: 0, color: '#f59e0b', order: 3 },
-      'c_other': { id: 'c_other', name: 'ค่าเน็ต/อื่นๆ', isFixed: true, defaultAmount: 0, color: '#10b981', order: 4 }
+      'c_rent': { id: 'c_rent', name: 'ค่าเช่าบ้าน', isFixed: true, defaultAmount: 12000, dueDay: 5, color: '#6366f1', order: 1 },
+      'c_water': { id: 'c_water', name: 'ค่าน้ำประปา', isFixed: false, defaultAmount: 0, dueDay: null, color: '#06b6d4', order: 2 },
+      'c_electric': { id: 'c_electric', name: 'ค่าไฟฟ้า', isFixed: false, defaultAmount: 0, dueDay: null, color: '#f59e0b', order: 3 },
+      'c_other': { id: 'c_other', name: 'ค่า Wi-Fi / เน็ตบ้าน', isFixed: true, defaultAmount: 0, dueDay: 28, color: '#10b981', order: 4 }
     };
 
     const defaultFundCategoriesPreset = {
@@ -733,7 +761,7 @@
       'fc_food': { id: 'fc_food', name: '🍳 อาหาร/วัตถุดิบ/น้ำดื่ม', color: '#f59e0b' },
       'fc_clean': { id: 'fc_clean', name: '🧹 อุปกรณ์ทำความสะอาด', color: '#06b6d4' },
       'fc_repair': { id: 'fc_repair', name: '🛠️ ซ่อมบำรุง/ของใช้ชำรุด', color: '#ec4899' },
-      'fc_gas': { id: 'fc_gas', name: '⚡ สาธารณูปโภคเสริม (ถังแก๊ส/น้ำถัง)', color: '#6366f1' },
+      'fc_gas': { id: 'fc_gas', name: '⚡ สาธารณูปโภคเสริม (Wi-Fi/แก๊ส/น้ำถัง)', color: '#6366f1' },
       'fc_med': { id: 'fc_med', name: '💊 ยาสามัญ/ปฐมพยาบาล', color: '#ef4444' },
       'fc_other': { id: 'fc_other', name: '📦 อื่นๆ', color: '#8b5cf6' }
     };
@@ -743,7 +771,10 @@
     let currentUploadConfig = null, currentGallerySlips = [], currentGalleryIndex = 0, currentGalleryConfig = null;
     let chartInstance = null, donutChartInstance = null, fundDonutInstance = null;
     let activeEditingCatId = null, activeEditingFundCatId = null, activeEditingMemberId = null;
+
     let latestOwedRefundMap = {};
+    let latestOwedDepositMap = {};
+    let latestBankBalance = 0;
 
     let fundWithdrawItems = [];
 
@@ -883,6 +914,7 @@
       
       setSafeText('currentMonthText', displayStr);
       setSafeText('overviewMonthText', displayStr);
+      setSafeText('reminderMonthText', displayStr);
       setSafeText('logMonthText', displayStr);
       setSafeText('statusMonthText', displayStr);
       setSafeText('txMonthName', displayStr);
@@ -1062,7 +1094,7 @@
     }
 
     // ==========================================
-    // ⚙️ จัดการประเภทค่าใช้จ่ายประจำ
+    // ⚙️ จัดการประเภทค่าใช้จ่ายประจำ & วันครบกำหนดชำระ
     // ==========================================
     function toggleCatDefaultAmountUI() {
       const isFixed = document.getElementById('catIsFixedSelect')?.value === 'fixed';
@@ -1081,6 +1113,7 @@
         setSafeValue('catNameInput', '');
         setSafeValue('catIsFixedSelect', 'fixed');
         setSafeValue('catDefaultAmountInput', '');
+        setSafeValue('catDueDayInput', '');
       } else {
         const c = cats[catId];
         if (!c) return;
@@ -1088,6 +1121,7 @@
         setSafeValue('catNameInput', c.name || '');
         setSafeValue('catIsFixedSelect', c.isFixed ? 'fixed' : 'variable');
         setSafeValue('catDefaultAmountInput', c.defaultAmount || '');
+        setSafeValue('catDueDayInput', c.dueDay || '');
       }
       toggleCatDefaultAmountUI();
       if (modal) modal.classList.remove('hidden');
@@ -1103,6 +1137,16 @@
       const name = document.getElementById('catNameInput')?.value.trim();
       const isFixed = document.getElementById('catIsFixedSelect')?.value === 'fixed';
       const defaultAmount = isFixed ? (Number(document.getElementById('catDefaultAmountInput')?.value) || 0) : 0;
+      const dueDayRaw = document.getElementById('catDueDayInput')?.value.trim();
+      let dueDay = null;
+      if (dueDayRaw !== '') {
+        const parsedDay = parseInt(dueDayRaw, 10);
+        if (isNaN(parsedDay) || parsedDay < 1 || parsedDay > 31) {
+          return customAlert("วันครบกำหนดชำระต้องอยู่ระหว่างวันที่ 1 ถึง 31", "⚠️");
+        }
+        dueDay = parsedDay;
+      }
+
       if (!name) return customAlert("กรุณาระบุชื่อรายการค่าใช้จ่าย", "⚠️");
 
       const cats = { ...getActiveCategories() };
@@ -1115,13 +1159,14 @@
         name: name,
         isFixed: isFixed,
         defaultAmount: defaultAmount,
+        dueDay: dueDay,
         color: chosenColor,
         order: cats[catId]?.order || (Object.keys(cats).length + 1)
       };
 
       db.ref('settings/billCategories').set(cats).then(() => {
         closeBillCatModal();
-        customAlert("บันทึกรายการค่าใช้จ่ายประจำเรียบร้อย!", "✅");
+        customAlert("บันทึกรายการค่าใช้จ่ายและวันครบกำหนดเรียบร้อย!", "✅");
       }).catch(err => customAlert("เกิดข้อผิดพลาด: " + err.message, "❌"));
     }
 
@@ -1145,14 +1190,18 @@
         if (!c) return;
         const typeBadge = c.isFixed 
           ? `<span class="bg-indigo-950 text-indigo-300 border border-indigo-800 text-[10px] px-2 py-0.5 rounded-full font-medium">📌 คงที่ ${Number(c.defaultAmount || 0).toLocaleString()} ฿</span>` 
-          : `<span class="bg-amber-950 text-amber-300 border border-amber-800 text-[10px] px-2 py-0.5 rounded-full font-medium">⚡ ผันแปรตามมิเตอร์</span>`;
+          : `<span class="bg-amber-950 text-amber-300 border border-amber-800 text-[10px] px-2 py-0.5 rounded-full font-medium">⚡ ผันแปร</span>`;
+        const dueBadge = c.dueDay 
+          ? `<span class="bg-slate-800 text-amber-300 border border-amber-500/40 text-[10px] px-2 py-0.5 rounded-full font-medium">📅 ทุกวันที่ ${c.dueDay}</span>`
+          : '';
 
         container.innerHTML += `
-          <div class="flex justify-between items-center p-3 bg-slate-950/70 border border-slate-800/80 rounded-2xl text-xs">
-            <div class="flex items-center gap-2">
+          <div class="flex flex-wrap justify-between items-center gap-2 p-3 bg-slate-950/70 border border-slate-800/80 rounded-2xl text-xs">
+            <div class="flex flex-wrap items-center gap-1.5">
               <span class="w-2.5 h-2.5 rounded-full" style="background-color: ${c.color || '#10b981'}"></span>
               <span class="font-bold text-slate-200">${c.name}</span>
               ${typeBadge}
+              ${dueBadge}
             </div>
             <div class="flex gap-2.5">
               <button onclick="openBillCatModal('${c.id}')" class="text-amber-400 hover:underline">แก้ไข</button>
@@ -1160,6 +1209,109 @@
             </div>
           </div>`;
       });
+    }
+
+    // 🔔 แสดงกล่องแจ้งเตือนวันครบกำหนดชำระบิลประจำเดือน
+    function renderBillDueReminders(breakdownItems, curData) {
+      const box = document.getElementById('billDueRemindersBox');
+      const listEl = document.getElementById('billDueRemindersList');
+      if (!box || !listEl) return;
+
+      const itemsWithDue = breakdownItems.filter(it => it.dueDay && Number(it.dueDay) >= 1 && Number(it.dueDay) <= 31);
+      if (itemsWithDue.length === 0) {
+        box.classList.add('hidden');
+        return;
+      }
+
+      box.classList.remove('hidden');
+      const [yy, mm] = currentMonth.split('-');
+      const yInt = parseInt(yy, 10);
+      const mInt = parseInt(mm, 10);
+      const lastDayOfMonth = new Date(yInt, mInt, 0).getDate();
+
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      const paidBills = (curData && curData.paidBills) || {};
+
+      // เรียงตามสถานะ: ยังไม่จ่าย + ใกล้ครบกำหนด/เลยกำหนด ขึ้นก่อน
+      const enriched = itemsWithDue.map(it => {
+        const clampedDay = Math.min(Number(it.dueDay), lastDayOfMonth);
+        const dueDate = new Date(yInt, mInt - 1, clampedDay);
+        dueDate.setHours(0, 0, 0, 0);
+        const diffDays = Math.round((dueDate - today) / (1000 * 60 * 60 * 24));
+        const isPaid = !!paidBills[it.id];
+        return { ...it, clampedDay, diffDays, isPaid };
+      });
+
+      enriched.sort((a, b) => {
+        if (a.isPaid !== b.isPaid) return a.isPaid ? 1 : -1;
+        return a.diffDays - b.diffDays;
+      });
+
+      listEl.innerHTML = '';
+      enriched.forEach(it => {
+        let statusTag = '';
+        let rowStyle = 'bg-slate-950/70 border-slate-800';
+
+        if (it.isPaid) {
+          statusTag = `<span class="bg-emerald-950 text-emerald-300 border border-emerald-700 px-2 py-0.5 rounded-full text-[10px] font-bold">✅ ชำระแล้ว</span>`;
+          rowStyle = 'bg-emerald-950/15 border-emerald-900/40 opacity-80';
+        } else if (it.diffDays < 0) {
+          statusTag = `<span class="bg-rose-950 text-rose-300 border border-rose-700 px-2 py-0.5 rounded-full text-[10px] font-bold animate-pulse">🔴 เลยกำหนดมา ${Math.abs(it.diffDays)} วัน!</span>`;
+          rowStyle = 'bg-rose-950/25 border-rose-700/60';
+        } else if (it.diffDays === 0) {
+          statusTag = `<span class="bg-amber-950 text-amber-300 border border-amber-600 px-2 py-0.5 rounded-full text-[10px] font-bold animate-pulse">🟠 ครบกำหนดชำระวันนี้!</span>`;
+          rowStyle = 'bg-amber-950/25 border-amber-600/60';
+        } else if (it.diffDays <= 3) {
+          statusTag = `<span class="bg-amber-950 text-amber-300 border border-amber-700 px-2 py-0.5 rounded-full text-[10px] font-bold">🟠 อีก ${it.diffDays} วันครบกำหนด</span>`;
+          rowStyle = 'bg-amber-950/15 border-amber-700/50';
+        } else {
+          statusTag = `<span class="bg-sky-950 text-sky-300 border border-sky-800 px-2 py-0.5 rounded-full text-[10px] font-bold">🔵 อีก ${it.diffDays} วัน (วันที่ ${it.clampedDay})</span>`;
+        }
+
+        const safeNameEscaped = (it.name || '').replace(/'/g, "\\'");
+        const amtLabel = it.amount > 0 ? `${formatMoney(it.amount)} ฿` : 'ยังไม่ลงยอด';
+
+        listEl.innerHTML += `
+          <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 p-3 rounded-2xl border ${rowStyle} text-xs">
+            <div class="space-y-0.5">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="font-bold text-slate-100">${it.name}</span>
+                <span class="text-slate-400">(${amtLabel})</span>
+                ${statusTag}
+              </div>
+              <div class="text-[10px] text-slate-400">กำหนดชำระทุกวันที่ ${it.clampedDay} ของเดือน</div>
+            </div>
+            <div class="flex flex-wrap gap-1.5 w-full sm:w-auto">
+              ${!it.isPaid ? `<button onclick="quickAdvanceBill('${safeNameEscaped}', ${it.amount || 0})" class="flex-1 sm:flex-initial bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1.5 rounded-xl text-[10px] font-bold transition shadow">💳 ฉันสำรองจ่ายก่อน</button>` : ''}
+              <button onclick="toggleBillPaidStatus('${it.id}', ${!it.isPaid})" class="flex-1 sm:flex-initial ${it.isPaid ? 'bg-slate-800 text-slate-300 hover:bg-slate-700' : 'bg-emerald-700 hover:bg-emerald-600 text-white'} px-2.5 py-1.5 rounded-xl text-[10px] font-bold transition">
+                ${it.isPaid ? '↩️ ยกเลิกสถานะจ่าย' : '✅ ติ๊กว่าจ่ายแล้ว'}
+              </button>
+            </div>
+          </div>`;
+      });
+    }
+
+    function toggleBillPaidStatus(catId, newState) {
+      db.ref(`bills/${currentMonth}/paidBills/${catId}`).set(newState).catch(err => {
+        customAlert("เกิดข้อผิดพลาด: " + err.message, "❌");
+      });
+    }
+
+    // ปุ่มลัด: เปิดหน้าต่างเบิกแบบสำรองจ่ายส่วนตัว 100% พร้อมเติมชื่อบิลและยอดให้อัตโนมัติ
+    function quickAdvanceBill(billName, billAmt) {
+      openFundWithdrawModal();
+      setSafeValue('fundWithPaySource', 'personal');
+      const cats = getActiveFundCategories();
+      const targetCatId = cats['fc_gas'] ? 'fc_gas' : (Object.keys(cats)[0] || 'fc_other');
+      fundWithdrawItems = [{
+        id: 'item_' + Date.now(),
+        categoryId: targetCatId,
+        name: `${billName} (${currentMonth})`,
+        amount: billAmt > 0 ? billAmt : ''
+      }];
+      renderFundWithdrawItems();
     }
 
     function renderAdminBillInputs() {
@@ -1189,11 +1341,12 @@
         }
 
         const tagText = c.isFixed ? `<span class="text-indigo-400 font-normal">(คงที่)</span>` : `<span class="text-amber-400 font-normal">(ตามมิเตอร์)</span>`;
+        const dueText = c.dueDay ? `<span class="text-amber-300 text-[10px] ml-1">📅 วันที่ ${c.dueDay}</span>` : '';
 
         container.innerHTML += `
           <div>
             <label class="block text-xs mb-1 text-slate-300 font-medium">
-              ${c.name} ${tagText}
+              ${c.name} ${tagText} ${dueText}
             </label>
             <input type="number" id="inpCat_${c.id}" value="${val}" placeholder="0" class="w-full bg-slate-800 rounded-xl p-2.5 text-sm text-slate-100 border border-slate-700 outline-none focus:border-emerald-500">
           </div>`;
@@ -1565,7 +1718,7 @@
     }
 
     // ==========================================
-    // 📊 คำนวณยอดเงิน: แยกเงินกองกลางเก่า ออกจาก ยอดสำรองจ่ายเกินกองกลาง 100%
+    // 📊 คำนวณยอดเงินทั้งหมด + แจ้งเตือนบิล + แก้โหลดบาร์สุทธิหลังหักเงินคืน
     // ==========================================
     function calculateAndRender() {
       const activeEntries = Object.entries(members).filter(([_, m]) => m && m.active);
@@ -1598,9 +1751,13 @@
           amount: amt,
           perPerson: perPersonShare,
           isFixed: c.isFixed,
+          dueDay: c.dueDay || null,
           color: c.color || '#10b981'
         });
       });
+
+      // แสดงแจ้งเตือนวันครบกำหนดชำระบิลประจำเดือน
+      renderBillDueReminders(breakdownItems, curData);
 
       const totalPerPerson = Math.round(totalHouseBill / activeCount);
       setSafeHTML('dashPerPerson', `${totalPerPerson.toLocaleString()} <span class="text-sm text-emerald-400 font-normal">บ./คน</span>`);
@@ -1613,6 +1770,7 @@
           const typeTag = item.isFixed 
             ? `<span class="text-[9px] bg-indigo-950/80 text-indigo-300 border border-indigo-800/80 px-1.5 py-0.2 rounded font-medium">📌 คงที่</span>`
             : `<span class="text-[9px] bg-amber-950/80 text-amber-300 border border-amber-800/80 px-1.5 py-0.2 rounded font-medium">⚡ ผันแปร</span>`;
+          const dueLine = item.dueDay ? `<div class="text-[9px] text-amber-300/90 mt-0.5">📅 ครบกำหนดวันที่ ${item.dueDay}</div>` : '';
 
           detailsContainer.innerHTML += `
             <div class="bg-slate-950/60 border border-slate-800 p-3 rounded-2xl flex flex-col justify-between">
@@ -1622,6 +1780,7 @@
                   ${typeTag}
                 </div>
                 <div class="text-sm font-bold text-slate-100">${item.amount.toLocaleString()} ฿</div>
+                ${dueLine}
               </div>
               <div class="mt-2.5 pt-2 border-t border-slate-800/80 flex justify-between items-center text-[10px]">
                 <span class="text-slate-400">ตกคนละ:</span>
@@ -1644,12 +1803,13 @@
       }
 
       // =========================================================================
-      // 2. คำนวณแยก "เงินกองกลางปกติ" กับ "ยอดสำรองจ่ายเกินกองกลาง (Out-of-Pocket)"
+      // 2. คำนวณแยก "เงินสดในบัญชีกองกลาง" กับ "ยอดสำรองจ่ายส่วนตัว" + โอนคืน 2 วิธี
       // =========================================================================
       const allEvents = [];
-      const memberOutOfPocket = {};   // ยอดที่สมาชิกควักเนื้อสำรองจ่าย (ไม่รวมเงินกองกลางเก่า)
-      const memberSettlePaid = {};    // ยอดที่สมาชิกโอนเข้ามาเพื่อเคลียร์หนี้สำรองจ่าย
-      const memberReimbursed = {};    // ยอดที่โอนคืนให้ผู้สำรองจ่ายไปแล้ว
+      const memberOutOfPocket = {};
+      const memberSettlePaid = {};
+      const memberDirectPaid = {};
+      const memberReimbursed = {};
       const memberBankInfo = {};
 
       activeEntries.forEach(([_, m]) => {
@@ -1657,6 +1817,7 @@
           const n = m.name.trim();
           memberOutOfPocket[n] = 0;
           memberSettlePaid[n] = 0;
+          memberDirectPaid[n] = 0;
           memberReimbursed[n] = 0;
           memberBankInfo[n] = { bank: m.bank || '', accNo: m.accNo || '' };
         }
@@ -1671,7 +1832,7 @@
             if (!dep || !dep.amount) return;
             const amt = Number(dep.amount) || 0;
             const mName = ((members[dep.memberId] && members[dep.memberId].name) || 'ไม่ระบุชื่อ').trim();
-            const purpose = dep.purpose || 'general'; // 'general' หรือ 'settle'
+            const purpose = dep.purpose || 'general';
 
             allEvents.push({
               type: 'deposit',
@@ -1705,10 +1866,14 @@
             if (!r || !r.amount) return;
             const amt = Number(r.amount) || 0;
             const toMember = (r.toMember || 'ไม่ระบุชื่อ').trim();
+            const fromMember = (r.fromMember || '').trim();
+            const reimburseType = r.reimburseType || 'from_fund';
 
             allEvents.push({
               type: 'reimburse',
-              member: toMember,
+              reimburseType: reimburseType,
+              fromMember: fromMember,
+              toMember: toMember,
               amount: amt,
               sortKey: parseTimestamp(r.slipTime, r.date, reimbId)
             });
@@ -1716,37 +1881,25 @@
         }
       });
 
-      // เรียงเหตุการณ์ตามเวลาจริง เพื่อจำลองกระเป๋าเงินกองกลางแยกจากกระเป๋าสำรองจ่าย
       allEvents.sort((a, b) => a.sortKey - b.sortKey);
 
-      let generalFundPool = Number(settings.initialFund) || 0; // เงินกองกลางปกติ
-      let settleEscrowPool = 0;                                // เงินที่เพื่อนโอนมาเคลียร์หนี้รอโอนคืน
+      let generalFundPool = Number(settings.initialFund) || 0;
+      let settleEscrowPool = 0;
 
       allEvents.forEach(ev => {
         if (ev.type === 'deposit') {
           if (ev.purpose === 'settle') {
-            // โอนมาเคลียร์ยอดสำรองจ่ายโดยเฉพาะ
             memberSettlePaid[ev.member] = (memberSettlePaid[ev.member] || 0) + ev.amount;
             settleEscrowPool += ev.amount;
           } else {
-            // ฝากเข้ากองกลางปกติ (เงินกองเก่า)
             generalFundPool += ev.amount;
-          }
-        } else if (ev.type === 'reimburse') {
-          memberReimbursed[ev.member] = (memberReimbursed[ev.member] || 0) + ev.amount;
-          if (settleEscrowPool >= ev.amount) {
-            settleEscrowPool -= ev.amount;
-          } else {
-            const rem = ev.amount - settleEscrowPool;
-            settleEscrowPool = 0;
-            generalFundPool = Math.max(0, generalFundPool - rem);
           }
         } else if (ev.type === 'expense') {
           if (ev.paySource === 'fund') {
-            // โอนจากบัญชีกองกลางโดยตรง
             generalFundPool = Math.max(0, generalFundPool - ev.amount);
           } else if (ev.paySource === 'personal') {
-            // ถ้ายังมีเงินกองกลางปกติเหลืออยู่ ให้ตัดจากกองกลางปกติก่อน ส่วนที่เกินคือควักเนื้อสำรองจ่ายจริง
+            memberOutOfPocket[ev.member] = (memberOutOfPocket[ev.member] || 0) + ev.amount;
+          } else {
             if (generalFundPool >= ev.amount) {
               generalFundPool -= ev.amount;
             } else {
@@ -1755,45 +1908,53 @@
               generalFundPool = 0;
               memberOutOfPocket[ev.member] = (memberOutOfPocket[ev.member] || 0) + pureOutOfPocket;
             }
+          }
+        } else if (ev.type === 'reimburse') {
+          memberReimbursed[ev.toMember] = (memberReimbursed[ev.toMember] || 0) + ev.amount;
+          if (ev.reimburseType === 'direct') {
+            if (ev.fromMember) {
+              memberDirectPaid[ev.fromMember] = (memberDirectPaid[ev.fromMember] || 0) + ev.amount;
+            }
           } else {
-            // auto
-            if (generalFundPool >= ev.amount) {
-              generalFundPool -= ev.amount;
+            if (settleEscrowPool >= ev.amount) {
+              settleEscrowPool -= ev.amount;
             } else {
-              const coveredByOldFund = Math.max(0, generalFundPool);
-              const pureOutOfPocket = ev.amount - coveredByOldFund;
-              generalFundPool = 0;
-              memberOutOfPocket[ev.member] = (memberOutOfPocket[ev.member] || 0) + pureOutOfPocket;
+              const rem = ev.amount - settleEscrowPool;
+              settleEscrowPool = 0;
+              generalFundPool = Math.max(0, generalFundPool - rem);
             }
           }
         }
       });
 
-      // ยอดรวมที่ควักเนื้อสำรองจ่ายเกินกองกลางทั้งหมด (เช่น 2726 + 2250 + 368.25 + 19 = 5,363.25)
       const totalPureOutOfPocket = Object.values(memberOutOfPocket).reduce((s, v) => s + v, 0);
 
       const allMemberNamesSet = new Set([
         ...activeEntries.map(([_, m]) => m.name.trim()),
-        ...Object.keys(memberOutOfPocket).filter(n => memberOutOfPocket[n] > 0)
+        ...Object.keys(memberOutOfPocket).filter(n => memberOutOfPocket[n] > 0),
+        ...Object.keys(memberSettlePaid).filter(n => memberSettlePaid[n] > 0),
+        ...Object.keys(memberDirectPaid).filter(n => memberDirectPaid[n] > 0)
       ]);
       const memberNamesList = Array.from(allMemberNamesSet);
       const divisorCount = activeCount || memberNamesList.length || 1;
 
-      // เกณฑ์หารเฉลี่ยเฉพาะส่วนที่สำรองจ่ายเกินกองกลาง (เช่น 5,363.25 / 4 = 1,340.81 ฿/คน)
       const deficitFairSharePerPerson = totalPureOutOfPocket / divisorCount;
 
-      const owedRefundToMember = {};    // คนที่ออกเกินเกณฑ์ -> ต้องได้เงินคืน
-      const owedDepositFromMember = {}; // คนที่ออกยังไม่ถึงเกณฑ์ -> ต้องโอนเพิ่ม
-      const memberEffectiveOut = {};
+      const owedRefundToMember = {};
+      const owedDepositFromMember = {};
+      const memberNetContributed = {};
 
       memberNamesList.forEach(name => {
         const out = memberOutOfPocket[name] || 0;
         const settled = memberSettlePaid[name] || 0;
+        const directPaid = memberDirectPaid[name] || 0;
         const reimb = memberReimbursed[name] || 0;
 
-        memberEffectiveOut[name] = out + settled;
-        // ยอดสุทธิ = (ซื้อของสำรองจ่าย + โอนเคลียร์หนี้) - เกณฑ์เฉลี่ยสำรองจ่าย - ที่ได้รับโอนคืนแล้ว
-        const netDiff = (out + settled) - deficitFairSharePerPerson - reimb;
+        // ยอดเงินสุทธิที่ออกจริงหลังหักเงินที่รับคืนแล้ว (ใช้สำหรับวาดความยาวหลอดให้ตรงความเป็นจริง)
+        const netContributed = Math.max(0, (out + settled + directPaid) - reimb);
+        memberNetContributed[name] = netContributed;
+
+        const netDiff = (out + settled + directPaid) - deficitFairSharePerPerson - reimb;
 
         if (netDiff > 0.01) {
           owedRefundToMember[name] = netDiff;
@@ -1803,39 +1964,44 @@
       });
 
       latestOwedRefundMap = { ...owedRefundToMember };
+      latestOwedDepositMap = { ...owedDepositFromMember };
 
       const totalPendingRefund = Object.values(owedRefundToMember).reduce((s, v) => s + v, 0);
       const totalFriendShortfall = Object.values(owedDepositFromMember).reduce((s, v) => s + v, 0);
 
-      // เงินสดที่มีอยู่ในบัญชีกองกลางตอนนี้ = เงินกองกลางปกติที่เหลือ + เงินที่เพื่อนโอนมาเคลียร์หนี้แล้วแต่ยังไม่โอนคืน
-      const actualBankBalance = generalFundPool + settleEscrowPool;
+      const actualBankBalance = Math.max(0, generalFundPool + settleEscrowPool);
+      latestBankBalance = actualBankBalance;
+
       const cashReadyToReimburse = Math.min(actualBankBalance, totalPendingRefund);
+      const freeUsableCash = Math.max(0, actualBankBalance - totalPendingRefund);
       const stillNeedFromFriends = Math.max(0, totalPendingRefund - cashReadyToReimburse);
 
       // อัปเดตกล่องแสดงสถานะเงิน 3 ส่วนบนสุด
       setSafeHTML('dashFundBankTotal', `${formatMoney(actualBankBalance)} <span class="text-xs font-normal text-slate-400">บาท</span>`);
       setSafeText('dashFundBankSub', settleEscrowPool > 0 
-        ? `มีเงินรอโอนคืนผู้สำรองจ่าย ${formatMoney(settleEscrowPool)} ฿` 
-        : (actualBankBalance > 0 ? 'เงินสดในบัญชีกองกลาง' : 'เงินในบัญชีกองกลางหมดแล้ว (0 ฿)'));
+        ? `รวมเงินโอนเคลียร์รอคืน ${formatMoney(settleEscrowPool)} ฿` 
+        : (actualBankBalance > 0 ? 'เงินสดในบัญชีกองกลางตอนนี้' : 'เงินในบัญชีกองกลางหมดแล้ว (0 ฿)'));
 
-      setSafeHTML('dashFundFreeCash', `${formatMoney(generalFundPool)} <span class="text-xs font-normal text-emerald-400/80">บาท</span>`);
+      setSafeHTML('dashFundFreeCash', `${formatMoney(freeUsableCash)} <span class="text-xs font-normal text-emerald-400/80">บาท</span>`);
 
       const deficitCard = document.getElementById('dashFundDeficitCard');
       const deficitBadge = document.getElementById('dashFundDeficitBadge');
       const deficitEl = document.getElementById('dashFundDeficit');
       const btnReimburse = document.getElementById('btnOpenReimburse');
 
-      if (totalPureOutOfPocket > 0.01 && (totalPendingRefund > 0.01 || totalFriendShortfall > 0.01)) {
+      if (totalPendingRefund > 0.01 || totalFriendShortfall > 0.01) {
         if (deficitCard) deficitCard.className = 'bg-rose-950/30 border border-rose-500/50 rounded-2xl p-4 flex flex-col justify-between shadow-inner transition-all';
         if (deficitBadge) {
           deficitBadge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-700 font-bold';
-          deficitBadge.innerText = 'ติดลบ / สำรองจ่าย';
+          deficitBadge.innerText = 'ค้างโอนคืน';
         }
         if (deficitEl) {
           deficitEl.className = 'text-2xl font-black text-rose-400 mt-2';
-          deficitEl.innerHTML = `-${formatMoney(totalPureOutOfPocket)} <span class="text-xs font-normal text-rose-300/80">บาท</span>`;
+          deficitEl.innerHTML = `${formatMoney(totalPendingRefund)} <span class="text-xs font-normal text-rose-300/80">บาท</span>`;
         }
-        setSafeText('dashFundDeficitSub', `ค้างโอนคืนผู้สำรองจ่าย ${formatMoney(totalPendingRefund)} ฿`);
+        setSafeText('dashFundDeficitSub', cashReadyToReimburse > 0 
+          ? `ในบัญชีมีพร้อมคืน ${formatMoney(cashReadyToReimburse)} ฿` 
+          : `รอสมาชิกโอนเคลียร์ ${formatMoney(stillNeedFromFriends)} ฿`);
         if (btnReimburse) btnReimburse.classList.remove('hidden');
       } else {
         if (deficitCard) deficitCard.className = 'bg-slate-950/75 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between shadow-inner transition-all';
@@ -1847,11 +2013,11 @@
           deficitEl.className = 'text-2xl font-black text-slate-500 mt-2';
           deficitEl.innerHTML = `0 <span class="text-xs font-normal">บาท</span>`;
         }
-        setSafeText('dashFundDeficitSub', 'ไม่มีรายการสำรองจ่ายค้างคืน');
+        setSafeText('dashFundDeficitSub', 'ไม่มีรายการค้างโอนคืน');
         if (btnReimburse) btnReimburse.classList.add('hidden');
       }
 
-      // 3. แผงโหลดบาร์ & คำนวณเงินคืนเฉพาะส่วนที่สำรองจ่ายเกินกองกลาง
+      // 3. แผงโหลดบาร์ & คำนวณเงินคืนเฉพาะส่วนที่สำรองจ่าย
       const settlementPanel = document.getElementById('fundDeficitSettlementPanel');
       const summaryBoxEl = document.getElementById('reimbursementSummaryBox');
       const barsListEl = document.getElementById('fundDeficitBarsList');
@@ -1880,45 +2046,44 @@
               </div>`;
           });
 
-          let offsetStatusHTML = '';
-          if (cashReadyToReimburse > 0) {
-            offsetStatusHTML = `
-              <div class="mt-2 p-2.5 bg-emerald-950/40 border border-emerald-700/50 rounded-xl text-[11px] text-emerald-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                <div>
-                  ✅ <strong>มีเงินโอนมาเคลียร์แล้ว:</strong> พร้อมโอนคืนได้ทันที <strong>${formatMoney(cashReadyToReimburse)} ฿</strong>
-                  ${stillNeedFromFriends > 0.01 ? `<span class="text-amber-300 block sm:inline sm:ml-1">(ยังรอเพื่อนโอนเพิ่มอีก ${formatMoney(stillNeedFromFriends)} ฿)</span>` : `<span class="text-emerald-300 font-bold block sm:inline sm:ml-1">(เพื่อนโอนครบแล้ว กดโอนคืนได้เลย!)</span>`}
-                </div>
-                <button onclick="openFundReimburseModal()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shadow">
-                  💸 บันทึกโอนคืน
+          const actionButtonsHTML = `
+            <div class="mt-2.5 pt-2.5 border-t border-slate-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+              <div class="text-[11px] ${cashReadyToReimburse > 0 ? 'text-emerald-200' : 'text-rose-300'}">
+                ${cashReadyToReimburse > 0 
+                  ? `✅ เงินสดในบัญชีกองกลางพร้อมโอนคืนได้ทันที <strong>${formatMoney(cashReadyToReimburse)} ฿</strong>` 
+                  : `⏳ บัญชีกองกลางยังไม่มีเงินสด (โอนคืนตรงระหว่างเพื่อน หรือโอนเข้ากองกลางก่อนได้)`}
+              </div>
+              <div class="flex flex-wrap gap-1.5 w-full sm:w-auto">
+                <button onclick="openFundReimburseModal('direct')" class="flex-1 sm:flex-initial bg-amber-600 hover:bg-amber-500 text-white px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shadow">
+                  🤝 โอนคืนตรง ๆ
                 </button>
-              </div>`;
-          } else {
-            offsetStatusHTML = `
-              <div class="mt-2 p-2 bg-rose-950/40 border border-rose-800/50 rounded-xl text-[11px] text-rose-300">
-                ⏳ รอสมาชิกที่จ่ายไม่ถึงเกณฑ์โอนเงินมาเคลียร์รวม <strong>${formatMoney(stillNeedFromFriends)} ฿</strong> เพื่อนำไปโอนคืนผู้สำรองจ่าย
-              </div>`;
-          }
+                <button onclick="openFundReimburseModal('from_fund')" class="flex-1 sm:flex-initial bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shadow">
+                  🏦 โอนจากกองกลางคืน
+                </button>
+              </div>
+            </div>`;
 
           summaryBoxEl.innerHTML = `
             <div class="text-xs font-bold text-amber-300 mb-1">📌 สรุปยอดเงินที่ต้องได้รับคืน (หักส่วนแบ่งคนละ ${formatMoney(deficitFairSharePerPerson)} ฿ ออกแล้ว):</div>
-            ${refundRowsHTML || '<div class="text-xs text-slate-400">ไม่มีรายการค้างโอนคืน</div>'}
-            ${offsetStatusHTML}
+            ${refundRowsHTML || '<div class="text-xs text-slate-400">โอนคืนผู้สำรองจ่ายครบแล้ว (เหลือรอเพื่อนโอนสมทบคืนกองกลาง)</div>'}
+            ${actionButtonsHTML}
           `;
 
-          // สร้างแถบโหลดบาร์ (เฉพาะเงินสำรองจ่าย + เงินโอนเคลียร์หนี้ ไม่รวมเงินกองเก่า)
-          const maxContrib = Math.max(...memberNamesList.map(n => memberEffectiveOut[n] || 0), deficitFairSharePerPerson, 1);
+          // ใช้ยอดสุทธิหลังหักเงินคืนแล้ว (memberNetContributed) เป็นความยาวหลอด
+          const maxContrib = Math.max(...memberNamesList.map(n => memberNetContributed[n] || 0), deficitFairSharePerPerson, 1);
           const maxScale = maxContrib * 1.15;
           const fairSharePct = Math.min(96, (deficitFairSharePerPerson / maxScale) * 100);
 
-          memberNamesList.sort((a, b) => (memberEffectiveOut[b] || 0) - (memberEffectiveOut[a] || 0));
+          memberNamesList.sort((a, b) => (memberNetContributed[b] || 0) - (memberNetContributed[a] || 0));
           barsListEl.innerHTML = '';
 
           memberNamesList.forEach(name => {
             const out = memberOutOfPocket[name] || 0;
             const settled = memberSettlePaid[name] || 0;
+            const directPaid = memberDirectPaid[name] || 0;
             const reimb = memberReimbursed[name] || 0;
-            const totalEff = out + settled;
-            const barPct = Math.min(100, (totalEff / maxScale) * 100);
+            const netContributed = memberNetContributed[name] || 0;
+            const barPct = Math.min(100, (netContributed / maxScale) * 100);
 
             let statusBadge = '';
             let barGradient = 'bg-slate-600';
@@ -1928,28 +2093,30 @@
               barGradient = 'bg-gradient-to-r from-emerald-600 to-emerald-400';
             } else if (owedDepositFromMember[name]) {
               statusBadge = `<span class="bg-amber-950 text-amber-300 border border-amber-700/80 px-2.5 py-0.5 rounded-full text-[11px] font-bold">⏳ ต้องโอนเพิ่ม ${formatMoney(owedDepositFromMember[name])} ฿</span>`;
-              barGradient = totalEff > 0 ? 'bg-gradient-to-r from-amber-600 to-amber-400' : 'bg-slate-700';
+              barGradient = netContributed > 0 ? 'bg-gradient-to-r from-amber-600 to-amber-400' : 'bg-slate-700';
             } else {
               statusBadge = `<span class="bg-sky-950 text-sky-300 border border-sky-700/80 px-2.5 py-0.5 rounded-full text-[11px] font-bold">⚖️ เคลียร์ครบพอดี</span>`;
               barGradient = 'bg-gradient-to-r from-sky-600 to-sky-400';
             }
 
             const detailParts = [];
-            detailParts.push(`สำรองจ่ายซื้อของ ${formatMoney(out)} ฿`);
-            if (settled > 0) detailParts.push(`โอนเคลียร์แล้ว ${formatMoney(settled)} ฿`);
-            if (reimb > 0) detailParts.push(`รับเงินคืนแล้ว ${formatMoney(reimb)} ฿`);
+            if (out > 0) detailParts.push(`สำรองจ่ายซื้อของ ${formatMoney(out)} ฿`);
+            if (settled > 0) detailParts.push(`โอนเข้ากองกลางเคลียร์ ${formatMoney(settled)} ฿`);
+            if (directPaid > 0) detailParts.push(`โอนคืนตรงให้เพื่อน ${formatMoney(directPaid)} ฿`);
+            if (reimb > 0) detailParts.push(`รับเงินคืนแล้ว -${formatMoney(reimb)} ฿`);
+            if (detailParts.length === 0) detailParts.push('ยังไม่ได้ออกเงิน');
 
             barsListEl.innerHTML += `
               <div class="bg-slate-950/80 border border-slate-800/90 rounded-2xl p-3 space-y-2">
                 <div class="flex flex-wrap justify-between items-center gap-1.5">
                   <div>
                     <span class="text-xs font-bold text-slate-100 mr-1.5">${name}</span>
-                    <span class="text-[11px] text-slate-400">ออกเงินส่วนตัว: <strong class="text-white">${formatMoney(totalEff)} ฿</strong></span>
+                    <span class="text-[11px] text-slate-400">ออกสุทธิ: <strong class="text-white">${formatMoney(netContributed)} ฿</strong></span>
                   </div>
                   ${statusBadge}
                 </div>
 
-                <!-- แทบโหลดบาร์ (Progress Bar) พร้อมเส้นขีดเกณฑ์เฉลี่ยต่อคน -->
+                <!-- แทบโหลดบาร์ (Progress Bar) คำนวณจากยอดสุทธิหลังหักเงินคืน -->
                 <div class="relative w-full h-3 bg-slate-800 rounded-full overflow-visible">
                   <div class="h-full rounded-full transition-all duration-500 ${barGradient}" style="width: ${barPct}%"></div>
                   <div class="absolute -top-1 -bottom-1 w-0.5 bg-white shadow-[0_0_6px_#fff] z-10" style="left: ${fairSharePct}%" title="เกณฑ์เฉลี่ย ${formatMoney(deficitFairSharePerPerson)} ฿/คน"></div>
@@ -1967,7 +2134,7 @@
       }
 
       // =========================================================================
-      // 4. กองกลางความเคลื่อนไหว (เรียงตามเวลาสลิปจริง)
+      // 4. กองกลางความเคลื่อนไหว
       // =========================================================================
       const depLog = document.getElementById('fundDepositLog');
       const fundCats = getActiveFundCategories();
@@ -2038,12 +2205,15 @@
         Object.entries(curData.fundReimbursements).forEach(([reimbId, r]) => {
           if (!r) return;
           const sortTime = parseTimestamp(r.slipTime, r.date, reimbId);
+          const rType = r.reimburseType || 'from_fund';
 
           combinedLogs.push({
             type: 'reimburse',
+            reimburseType: rType,
             id: reimbId,
+            fromMember: r.fromMember || 'กองกลาง',
             buyer: r.toMember || '-',
-            name: r.note || 'โอนคืนเงินสำรองจ่าย',
+            name: r.note || (rType === 'direct' ? 'โอนคืนตรงระหว่างเพื่อน' : 'กองกลางโอนคืนผู้สำรองจ่าย'),
             amount: Number(r.amount || 0),
             url: r.url,
             slipTime: r.slipTime,
@@ -2103,6 +2273,11 @@
               }
 
               const catObj = fundCats[log.categoryId] || { name: 'อื่นๆ', color: '#8b5cf6' };
+              const sourceTag = log.paySource === 'fund'
+                ? `<span class="text-[9px] px-1.5 py-0.2 rounded bg-indigo-950 text-indigo-300 border border-indigo-800 ml-1">🏦 บัญชีกองกลาง</span>`
+                : (log.paySource === 'personal'
+                    ? `<span class="text-[9px] px-1.5 py-0.2 rounded bg-amber-950 text-amber-300 border border-amber-800 ml-1">💳 สำรองจ่าย</span>`
+                    : '');
 
               depLog.innerHTML += `
                 <div class="bg-rose-950/20 p-2.5 rounded-xl border border-rose-900/30 text-xs">
@@ -2110,7 +2285,7 @@
                     <div>
                       <div class="text-rose-300 font-medium">
                         <span class="inline-block w-2 h-2 rounded-full mr-1" style="background-color: ${catObj.color}"></span>
-                        🛒 ซื้อของ: <strong>${log.buyer}</strong> (${log.name}) ${slipBtn}
+                        🛒 ซื้อของ: <strong>${log.buyer}</strong> (${log.name}) ${sourceTag} ${slipBtn}
                       </div>
                       <div class="text-[10px] text-slate-500 mt-0.5">⏰ ${timeLabel}</div>
                     </div>
@@ -2122,19 +2297,39 @@
                   ${itemizedHTML}
                 </div>`;
             } else if (log.type === 'reimburse') {
-              depLog.innerHTML += `
-                <div class="bg-emerald-950/25 p-2.5 rounded-xl border border-emerald-800/40 text-xs flex justify-between items-center">
-                  <div>
-                    <div class="text-emerald-300 font-medium">
-                      💸 โอนคืนผู้สำรองจ่าย: <strong>${log.buyer}</strong> (${log.name}) ${slipBtn}
+              if (log.reimburseType === 'direct') {
+                depLog.innerHTML += `
+                  <div class="bg-amber-950/25 p-2.5 rounded-xl border border-amber-800/40 text-xs flex justify-between items-center">
+                    <div>
+                      <div class="text-amber-300 font-medium">
+                        🤝 โอนคืนตรง: <strong>${log.fromMember}</strong> ➡️ <strong>${log.buyer}</strong> (${log.name})
+                        <span class="text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 border border-slate-700 ml-1">ไม่ผ่านกองกลาง</span>
+                        ${slipBtn}
+                      </div>
+                      <div class="text-[10px] text-slate-500 mt-0.5">⏰ ${timeLabel}</div>
                     </div>
-                    <div class="text-[10px] text-slate-500 mt-0.5">⏰ ${timeLabel}</div>
-                  </div>
-                  <div class="flex items-center">
-                    <span class="text-amber-300 font-bold whitespace-nowrap text-sm">โอนคืน ${log.amount.toLocaleString()} ฿</span>
-                    ${deleteBtn}
-                  </div>
-                </div>`;
+                    <div class="flex items-center">
+                      <span class="text-amber-300 font-bold whitespace-nowrap text-sm">${log.amount.toLocaleString()} ฿</span>
+                      ${deleteBtn}
+                    </div>
+                  </div>`;
+              } else {
+                depLog.innerHTML += `
+                  <div class="bg-emerald-950/25 p-2.5 rounded-xl border border-emerald-800/40 text-xs flex justify-between items-center">
+                    <div>
+                      <div class="text-emerald-300 font-medium">
+                        💸 กองกลางโอนคืน: <strong>${log.buyer}</strong> (${log.name})
+                        <span class="text-[9px] px-1.5 py-0.2 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 ml-1">หักบัญชีกองกลาง</span>
+                        ${slipBtn}
+                      </div>
+                      <div class="text-[10px] text-slate-500 mt-0.5">⏰ ${timeLabel}</div>
+                    </div>
+                    <div class="flex items-center">
+                      <span class="text-emerald-300 font-bold whitespace-nowrap text-sm">-${log.amount.toLocaleString()} ฿</span>
+                      ${deleteBtn}
+                    </div>
+                  </div>`;
+              }
             } else {
               const badgePurpose = log.purpose === 'settle' 
                 ? `<span class="text-[9px] px-1.5 py-0.2 rounded bg-amber-950 text-amber-300 border border-amber-800 ml-1">⚖️ เคลียร์ยอดสำรองจ่าย</span>`
@@ -2595,7 +2790,7 @@
       if (overlay) overlay.classList.remove('hidden');
       setSafeText('loadingStatusText', '🔍 กำลังเตรียมภาพเพื่อสแกน...');
 
-      const { expectedAmt, memberId, paymentType, purpose, note, buyer, paySource, items, toMember } = currentUploadConfig;
+      const { expectedAmt, memberId, paymentType, purpose, note, buyer, paySource, items, reimburseType, fromMember, toMember } = currentUploadConfig;
 
       try {
         const resizedImage = await prepareImageForOCR(file);
@@ -2642,15 +2837,22 @@
           });
           customAlert(`บันทึกสลิปเรียบร้อย!\nยอดเงิน: ${formatMoney(finalAmount)} บาท`, "💎");
         } else if (paymentType === 'fundReimburse') {
+          const rType = reimburseType || 'from_fund';
           await db.ref(`bills/${currentMonth}/fundReimbursements`).push({
+            reimburseType: rType,
+            fromMember: rType === 'direct' ? (fromMember || '-') : 'กองกลาง',
             toMember: toMember || '-',
             amount: finalAmount,
-            note: note || 'โอนคืนเงินสำรองจ่าย',
+            note: note || (rType === 'direct' ? `โอนคืนตรงจาก ${fromMember} ให้ ${toMember}` : `กองกลางโอนคืนให้ ${toMember}`),
             url: resData.data.url,
             slipTime: finalSlipTime,
             date: new Date().toLocaleDateString('th-TH')
           });
-          customAlert(`บันทึกการโอนคืนให้ ${toMember} เรียบร้อย!\nจำนวน: ${formatMoney(finalAmount)} บาท`, "💸");
+          if (rType === 'direct') {
+            customAlert(`บันทึกโอนคืนตรงสำเร็จ!\n${fromMember} ➡️ ${toMember}\nจำนวน: ${formatMoney(finalAmount)} บาท (ไม่หักกองกลาง)`, "🤝");
+          } else {
+            customAlert(`บันทึกโอนคืนจากกองกลางสำเร็จ!\nกองกลาง ➡️ ${toMember}\nจำนวน: ${formatMoney(finalAmount)} บาท`, "💸");
+          }
         } else if (paymentType === 'fundWithdraw') {
           const itemSummary = items.map(it => it.name).filter(Boolean).join(', ') || 'ซื้อของเข้าบ้าน';
           const primaryCatId = items[0]?.categoryId || 'fc_other';
@@ -2662,7 +2864,7 @@
 
           await db.ref(`bills/${currentMonth}/fundExpenses`).push({
             buyer: buyer || '-',
-            paySource: paySource || 'auto',
+            paySource: paySource || 'personal',
             name: itemSummary,
             amount: finalAmount,
             categoryId: primaryCatId,
@@ -2812,7 +3014,6 @@
           if (m && m.active) sel.innerHTML += `<option value="${id}">${m.name}</option>`;
         });
       }
-      // ถ้ามียอดค้างโอนคืน ให้เลือกค่าเริ่มต้นเป็น "โอนมาเคลียร์ยอดติดลบ" อัตโนมัติ
       const hasDeficit = Object.keys(latestOwedRefundMap).length > 0;
       setSafeValue('fundDepPurpose', hasDeficit ? 'settle' : 'general');
       setSafeValue('fundDepNote', '');
@@ -2844,7 +3045,7 @@
 
     function submitFundWithdraw() {
       const buyer = document.getElementById('fundWithBuyer')?.value;
-      const paySource = document.getElementById('fundWithPaySource')?.value || 'auto';
+      const paySource = document.getElementById('fundWithPaySource')?.value || 'personal';
       if (!buyer) return customAlert("กรุณาเลือกสมาชิกที่ซื้อของหรือทำรายการ", "⚠️");
 
       const validItems = fundWithdrawItems.filter(it => it.name.trim() || Number(it.amount) > 0);
@@ -2867,22 +3068,40 @@
       if (fileInput) fileInput.click();
     }
 
-    function openFundReimburseModal() {
-      const sel = document.getElementById('reimburseToMember');
-      if (sel) {
-        sel.innerHTML = '<option value="">-- เลือกผู้รับเงินโอนคืน --</option>';
+    function openFundReimburseModal(defaultMode = 'from_fund') {
+      setSafeValue('reimburseType', defaultMode);
+
+      const fromSel = document.getElementById('reimburseFromMember');
+      if (fromSel) {
+        fromSel.innerHTML = '<option value="">-- เลือกผู้โอนจ่าย --</option>';
+        Object.entries(latestOwedDepositMap).forEach(([name, amt]) => {
+          fromSel.innerHTML += `<option value="${name}">${name} (ต้องโอนเพิ่ม ${formatMoney(amt)} ฿)</option>`;
+        });
+        Object.entries(members).forEach(([id, m]) => {
+          if (m && m.active && !latestOwedDepositMap[m.name.trim()]) {
+            fromSel.innerHTML += `<option value="${m.name.trim()}">${m.name.trim()}</option>`;
+          }
+        });
+        const firstDebtor = Object.keys(latestOwedDepositMap)[0];
+        if (firstDebtor) fromSel.value = firstDebtor;
+      }
+
+      const toSel = document.getElementById('reimburseToMember');
+      if (toSel) {
+        toSel.innerHTML = '<option value="">-- เลือกผู้รับเงินโอนคืน --</option>';
         Object.entries(latestOwedRefundMap).forEach(([name, amt]) => {
-          sel.innerHTML += `<option value="${name}">${name} (ค้างโอนคืน ${formatMoney(amt)} ฿)</option>`;
+          toSel.innerHTML += `<option value="${name}">${name} (ค้างโอนคืน ${formatMoney(amt)} ฿)</option>`;
         });
         Object.entries(members).forEach(([id, m]) => {
           if (m && m.active && !latestOwedRefundMap[m.name.trim()]) {
-            sel.innerHTML += `<option value="${m.name.trim()}">${m.name.trim()}</option>`;
+            toSel.innerHTML += `<option value="${m.name.trim()}">${m.name.trim()}</option>`;
           }
         });
         const firstCreditor = Object.keys(latestOwedRefundMap)[0];
-        if (firstCreditor) sel.value = firstCreditor;
+        if (firstCreditor) toSel.value = firstCreditor;
       }
-      onReimburseMemberChange();
+
+      onReimburseTypeChange();
       setSafeValue('reimburseNote', '');
       const modal = document.getElementById('fundReimburseModal');
       if (modal) modal.classList.remove('hidden');
@@ -2893,20 +3112,47 @@
       if (modal) modal.classList.add('hidden');
     }
 
+    function onReimburseTypeChange() {
+      const rType = document.getElementById('reimburseType')?.value || 'from_fund';
+      const fromWrap = document.getElementById('reimburseFromWrapper');
+      const helper = document.getElementById('reimburseTypeHelper');
+
+      if (rType === 'direct') {
+        if (fromWrap) fromWrap.classList.remove('hidden');
+        if (helper) helper.innerHTML = `🤝 <strong>โอนคืนตรงระหว่างเพื่อน:</strong> ลดยอดค้างของคนจ่ายและคนรับพร้อมกันทันที <span class="text-amber-300">(ไม่หักเงินจากบัญชีกองกลาง)</span>`;
+      } else {
+        if (fromWrap) fromWrap.classList.add('hidden');
+        if (helper) helper.innerHTML = `🏦 <strong>โอนจากกองกลาง:</strong> จะหักเงินจากบัญชีกองกลาง (ยอดในบัญชีตอนนี้: <strong class="text-emerald-300">${formatMoney(latestBankBalance)} ฿</strong>)`;
+      }
+      onReimburseMemberChange();
+    }
+
     function onReimburseMemberChange() {
-      const name = document.getElementById('reimburseToMember')?.value;
+      const rType = document.getElementById('reimburseType')?.value || 'from_fund';
+      const fromName = document.getElementById('reimburseFromMember')?.value || '';
+      const toName = document.getElementById('reimburseToMember')?.value || '';
       const hintBox = document.getElementById('reimburseBankHint');
       const hintText = document.getElementById('reimburseBankText');
-      if (!name) {
+
+      if (!toName) {
         if (hintBox) hintBox.classList.add('hidden');
         setSafeValue('reimburseAmount', '');
         return;
       }
 
-      const owed = latestOwedRefundMap[name] || 0;
-      setSafeValue('reimburseAmount', owed > 0 ? Math.round(owed * 100) / 100 : '');
+      const owedTo = latestOwedRefundMap[toName] || 0;
+      const owedFrom = latestOwedDepositMap[fromName] || 0;
 
-      const memberEntry = Object.values(members).find(m => m && m.name && m.name.trim() === name);
+      let suggestedAmt = owedTo;
+      if (rType === 'direct' && owedFrom > 0 && owedTo > 0) {
+        suggestedAmt = Math.min(owedFrom, owedTo);
+      } else if (rType === 'direct' && owedFrom > 0 && owedTo === 0) {
+        suggestedAmt = owedFrom;
+      }
+
+      setSafeValue('reimburseAmount', suggestedAmt > 0 ? Math.round(suggestedAmt * 100) / 100 : '');
+
+      const memberEntry = Object.values(members).find(m => m && m.name && m.name.trim() === toName);
       if (memberEntry && (memberEntry.bank || memberEntry.accNo)) {
         if (hintBox) hintBox.classList.remove('hidden');
         if (hintText) hintText.innerText = `${memberEntry.bank || ''} ${memberEntry.accNo || ''}`.trim();
@@ -2924,17 +3170,29 @@
     }
 
     function triggerReimburseSlipUpload() {
-      const toMember = document.getElementById('reimburseToMember')?.value;
+      const reimburseType = document.getElementById('reimburseType')?.value || 'from_fund';
+      const fromMember = document.getElementById('reimburseFromMember')?.value || '';
+      const toMember = document.getElementById('reimburseToMember')?.value || '';
       const amt = Number(document.getElementById('reimburseAmount')?.value) || 0;
       const note = document.getElementById('reimburseNote')?.value.trim();
-      if (!toMember) return customAlert("กรุณาเลือกผู้รับเงินโอนคืน", "⚠️");
+
+      if (reimburseType === 'direct') {
+        if (!fromMember) return customAlert("กรุณาเลือกผู้โอนจ่าย", "⚠️");
+        if (!toMember) return customAlert("กรุณาเลือกผู้รับเงินคืน", "⚠️");
+        if (fromMember === toMember) return customAlert("ผู้โอนจ่ายและผู้รับเงินคืนต้องเป็นคนละคนกัน", "⚠️");
+      } else {
+        if (!toMember) return customAlert("กรุณาเลือกผู้รับเงินโอนคืน", "⚠️");
+      }
+
       if (amt <= 0) return customAlert("กรุณาระบุจำนวนเงินที่โอนคืน", "⚠️");
 
       currentUploadConfig = {
         paymentType: 'fundReimburse',
+        reimburseType: reimburseType,
+        fromMember: fromMember,
         toMember: toMember,
         expectedAmt: amt,
-        note: note || `โอนคืนเงินสำรองจ่ายให้ ${toMember}`
+        note: note || (reimburseType === 'direct' ? `โอนคืนตรงจาก ${fromMember} ให้ ${toMember}` : `กองกลางโอนคืนให้ ${toMember}`)
       };
       closeFundReimburseModal();
       const fileInput = document.getElementById('slipInput');
