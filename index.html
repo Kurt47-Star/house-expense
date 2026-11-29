@@ -12,6 +12,84 @@
   <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <style>
     body { font-family: 'Kanit', sans-serif; }
+
+    /* ===== แอนิเมชันถังน้ำมัน ===== */
+    .fuel-tank-shell {
+      position: relative;
+      width: 86px;
+      height: 112px;
+      border-radius: 18px;
+      background: linear-gradient(180deg, #0f172a 0%, #020617 100%);
+      border: 2px solid rgba(148, 163, 184, 0.35);
+      overflow: hidden;
+      box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.85), 0 8px 20px rgba(0, 0, 0, 0.4);
+    }
+    .fuel-tank-cap {
+      width: 30px;
+      height: 9px;
+      margin: 0 auto -2px auto;
+      border-radius: 6px 6px 0 0;
+      background: linear-gradient(90deg, #334155, #64748b, #334155);
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      border-bottom: none;
+    }
+    .fuel-liquid {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      transition: height 1s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.5s ease;
+    }
+    .fuel-liquid-orange {
+      background: linear-gradient(180deg, #fbbf24 0%, #f97316 45%, #c2410c 100%);
+      box-shadow: 0 0 18px rgba(249, 115, 22, 0.55);
+    }
+    .fuel-liquid-full {
+      background: linear-gradient(180deg, #34d399 0%, #10b981 50%, #047857 100%);
+      box-shadow: 0 0 22px rgba(16, 185, 129, 0.65);
+    }
+    .fuel-wave {
+      position: absolute;
+      top: -9px;
+      left: 0;
+      width: 200%;
+      height: 14px;
+      background-repeat: repeat-x;
+      background-size: 50% 100%;
+      animation: fuelWaveMove 2.6s linear infinite;
+    }
+    .fuel-wave-back {
+      top: -6px;
+      opacity: 0.45;
+      animation: fuelWaveMove 4s linear infinite reverse;
+    }
+    @keyframes fuelWaveMove {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+    .fuel-bubble {
+      position: absolute;
+      bottom: -8px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.45);
+      animation: fuelBubbleRise 2.4s ease-in infinite;
+    }
+    @keyframes fuelBubbleRise {
+      0% { transform: translateY(0) scale(0.6); opacity: 0; }
+      25% { opacity: 0.8; }
+      100% { transform: translateY(-75px) scale(1.1); opacity: 0; }
+    }
+    .fuel-tank-gloss {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      width: 10px;
+      height: calc(100% - 16px);
+      border-radius: 9999px;
+      background: linear-gradient(180deg, rgba(255,255,255,0.22), rgba(255,255,255,0.03));
+      pointer-events: none;
+      z-index: 15;
+    }
   </style>
   
   <!-- Firebase & Chart.js & SheetJS & Tesseract OCR -->
@@ -1332,6 +1410,16 @@
         monthRemaining += roundRem;
 
         const progressPct = totalAmt > 0 ? Math.min(100, (roundCollected / totalAmt) * 100) : 0;
+        const memberFillPct = divCount > 0 ? Math.min(100, Math.round((paidMemberCount / divCount) * 100)) : 0;
+        const isTankFull = paidMemberCount === divCount && divCount > 0;
+        const waveColor = isTankFull ? '%2334d399' : '%23fbbf24';
+        const waveSvg = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 20' preserveAspectRatio='none'%3E%3Cpath d='M0 10 Q 30 0 60 10 T 120 10 L 120 20 L 0 20 Z' fill='${waveColor}'/%3E%3C/svg%3E")`;
+        let tankStatusLabel = 'ถังว่าง (0%)';
+        if (isTankFull) tankStatusLabel = 'เต็มถังแล้ว! (100%)';
+        else if (memberFillPct >= 70) tankStatusLabel = `เกือบเต็มถัง (${memberFillPct}%)`;
+        else if (memberFillPct >= 45) tankStatusLabel = `ครึ่งถัง (${memberFillPct}%)`;
+        else if (memberFillPct > 0) tankStatusLabel = `กำลังเติม (${memberFillPct}%)`;
+
         const dateDisplay = fb.isoDate ? fb.isoDate.split('-').reverse().join('/') : '';
 
         container.innerHTML += `
@@ -1340,7 +1428,7 @@
               <div>
                 <div class="flex flex-wrap items-center gap-2">
                   <h3 class="text-base font-bold text-orange-300">⛽ ${fb.title || 'ค่าน้ำมัน'}</h3>
-                  ${paidMemberCount === divCount
+                  ${isTankFull
                     ? `<span class="bg-emerald-950 text-emerald-300 border border-emerald-700 text-[10px] px-2 py-0.5 rounded-full font-bold">✅ เก็บครบแล้ว</span>`
                     : `<span class="bg-orange-950 text-orange-300 border border-orange-700/70 text-[10px] px-2 py-0.5 rounded-full font-bold">โอนแล้ว ${paidMemberCount}/${divCount} คน</span>`}
                 </div>
@@ -1360,14 +1448,59 @@
               </div>
             </div>
 
-            <!-- แถบความคืบหน้าการโอน -->
-            <div class="space-y-1">
-              <div class="flex justify-between text-[11px]">
-                <span class="text-slate-400">ยอดโอนเข้าแล้ว: <strong class="text-emerald-400">${formatMoney(roundCollected)} ฿</strong> / ${formatMoney(totalAmt)} ฿</span>
-                <span class="text-slate-400">${roundRem > 0 ? `ค้างอีก <strong class="text-rose-400">${formatMoney(roundRem)} ฿</strong>` : '<strong class="text-emerald-400">ครบ 100%</strong>'}</span>
+            <!-- แอนิเมชันถังน้ำมัน + แถบความคืบหน้าการโอน -->
+            <div class="flex flex-col sm:flex-row items-center gap-4 bg-slate-950/65 border border-slate-800/90 rounded-2xl p-4">
+              <!-- ถังน้ำมัน -->
+              <div class="flex items-center gap-2.5 flex-shrink-0">
+                <div class="flex flex-col justify-between h-[112px] text-[9px] font-bold text-slate-500 py-1.5 select-none">
+                  <span class="${isTankFull ? 'text-emerald-400' : ''}">F</span>
+                  <span>1/2</span>
+                  <span class="${memberFillPct === 0 ? 'text-rose-400 animate-pulse' : ''}">E</span>
+                </div>
+                <div>
+                  <div class="fuel-tank-cap"></div>
+                  <div class="fuel-tank-shell ${isTankFull ? 'border-emerald-500/70' : 'border-orange-500/40'}">
+                    <div class="fuel-tank-gloss"></div>
+                    <!-- ขีดแบ่งระดับบนกระจก -->
+                    <div class="absolute inset-x-0 top-1/4 border-t border-dashed border-slate-700/60 z-10 pointer-events-none"></div>
+                    <div class="absolute inset-x-0 top-1/2 border-t border-dashed border-slate-600/80 z-10 pointer-events-none"></div>
+                    <div class="absolute inset-x-0 top-3/4 border-t border-dashed border-slate-700/60 z-10 pointer-events-none"></div>
+
+                    <!-- น้ำมันในถัง -->
+                    <div class="fuel-liquid ${isTankFull ? 'fuel-liquid-full' : 'fuel-liquid-orange'}" style="height: ${memberFillPct}%;">
+                      ${memberFillPct > 0 && memberFillPct < 100 ? `
+                        <div class="fuel-wave" style="background-image: ${waveSvg};"></div>
+                        <div class="fuel-wave fuel-wave-back" style="background-image: ${waveSvg};"></div>
+                      ` : ''}
+                      ${memberFillPct > 10 ? `
+                        <span class="fuel-bubble" style="left: 22%; width: 6px; height: 6px; animation-delay: 0s;"></span>
+                        <span class="fuel-bubble" style="left: 58%; width: 5px; height: 5px; animation-delay: 0.9s;"></span>
+                        <span class="fuel-bubble" style="left: 74%; width: 4px; height: 4px; animation-delay: 1.6s;"></span>
+                      ` : ''}
+                    </div>
+
+                    <!-- ตัวเลข % กลางถัง -->
+                    <div class="absolute inset-0 flex flex-col items-center justify-center z-20 pointer-events-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+                      <span class="text-lg font-black text-white leading-none">${memberFillPct}%</span>
+                      <span class="text-[9px] font-bold ${isTankFull ? 'text-emerald-200' : 'text-orange-200'} mt-0.5">${paidMemberCount}/${divCount} คน</span>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
-                <div class="h-full rounded-full transition-all duration-500 ${paidMemberCount === divCount ? 'bg-gradient-to-r from-emerald-600 to-emerald-400' : 'bg-gradient-to-r from-orange-600 to-amber-400'}" style="width: ${progressPct}%"></div>
+
+              <!-- รายละเอียดความคืบหน้าข้างถัง -->
+              <div class="flex-1 w-full space-y-2.5">
+                <div class="flex flex-wrap justify-between items-center gap-1">
+                  <span class="text-xs font-bold ${isTankFull ? 'text-emerald-400' : 'text-orange-300'}">⛽ สถานะถัง: ${tankStatusLabel}</span>
+                  <span class="text-[11px] text-slate-400">${roundRem > 0 ? `ค้างอีก <strong class="text-rose-400">${formatMoney(roundRem)} ฿</strong>` : '<strong class="text-emerald-400">ครบ 100%</strong>'}</span>
+                </div>
+                <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                  <div class="h-full rounded-full transition-all duration-700 ${isTankFull ? 'bg-gradient-to-r from-emerald-600 to-emerald-400' : 'bg-gradient-to-r from-orange-600 to-amber-400'}" style="width: ${progressPct}%"></div>
+                </div>
+                <div class="flex justify-between text-[11px] text-slate-400">
+                  <span>โอนแล้ว: <strong class="text-emerald-400">${formatMoney(roundCollected)} ฿</strong> / ${formatMoney(totalAmt)} ฿</span>
+                  <span>โอนครบ <strong class="text-white">${paidMemberCount}</strong> จาก ${divCount} คน</span>
+                </div>
               </div>
             </div>
 
