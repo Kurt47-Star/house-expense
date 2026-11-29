@@ -33,6 +33,74 @@
     <div class="text-xs text-slate-400 mt-2">ห้ามปิดหน้าจอจนกว่าจะเสร็จสิ้น</div>
   </div>
 
+  <!-- Modal ลงบิล / แก้ไขบิลค่าน้ำมันรายอาทิตย์ -->
+  <div id="fuelBillModal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-[85] hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-orange-500/50 rounded-3xl max-w-md w-full shadow-2xl p-6">
+      <div class="flex justify-between items-center mb-3">
+        <div>
+          <h3 class="text-base font-bold text-orange-400" id="fuelModalTitle">⛽ ลงบิลค่าน้ำมันรายอาทิตย์</h3>
+          <p class="text-[11px] text-slate-400">กำหนดราคาน้ำมันและเลือกสมาชิกที่ต้องหารในรอบนี้</p>
+        </div>
+        <button onclick="closeFuelBillModal()" class="text-slate-400 hover:text-white text-lg">✕</button>
+      </div>
+
+      <div class="space-y-3">
+        <!-- ปุ่มเลือกสัปดาห์ลัด -->
+        <div>
+          <label class="block text-[11px] text-slate-400 mb-1.5">เลือกสัปดาห์ด่วน</label>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="setFuelWeekPreset(1)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-orange-600/80 text-[11px] text-slate-200 border border-slate-700 transition">สัปดาห์ที่ 1</button>
+            <button type="button" onclick="setFuelWeekPreset(2)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-orange-600/80 text-[11px] text-slate-200 border border-slate-700 transition">สัปดาห์ที่ 2</button>
+            <button type="button" onclick="setFuelWeekPreset(3)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-orange-600/80 text-[11px] text-slate-200 border border-slate-700 transition">สัปดาห์ที่ 3</button>
+            <button type="button" onclick="setFuelWeekPreset(4)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-orange-600/80 text-[11px] text-slate-200 border border-slate-700 transition">สัปดาห์ที่ 4</button>
+            <button type="button" onclick="setFuelWeekPreset(5)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-orange-600/80 text-[11px] text-slate-200 border border-slate-700 transition">สัปดาห์ที่ 5</button>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">ชื่อรอบ / สัปดาห์</label>
+          <input type="text" id="fuelTitleInput" placeholder="เช่น สัปดาห์ที่ 1 (24-30 พ.ย.)" class="w-full bg-slate-950 rounded-xl p-2.5 text-sm text-slate-200 border border-slate-700 outline-none focus:border-orange-500">
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">ค่าน้ำมันรวม (บาท)</label>
+            <input type="number" step="any" id="fuelAmountInput" oninput="updateFuelSplitPreview()" placeholder="เช่น 1000" class="w-full bg-slate-950 rounded-xl p-2.5 text-base font-bold text-orange-300 border border-slate-700 outline-none focus:border-orange-500">
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">วันที่เติมน้ำมัน</label>
+            <input type="date" id="fuelDateInput" class="w-full bg-slate-950 rounded-xl p-2.5 text-xs text-slate-200 border border-slate-700 outline-none focus:border-orange-500">
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">หมายเหตุ (ไม่บังคับ)</label>
+          <input type="text" id="fuelNoteInput" placeholder="เช่น เติม E20 เต็มถัง, ปั๊ม ปตท." class="w-full bg-slate-950 rounded-xl p-2.5 text-xs text-slate-200 border border-slate-700 outline-none focus:border-orange-500">
+        </div>
+
+        <!-- เลือกสมาชิกที่ต้องหาร -->
+        <div class="p-3 bg-slate-950/80 rounded-2xl border border-slate-800">
+          <div class="flex justify-between items-center mb-2">
+            <label class="text-xs text-slate-300 font-medium">👥 สมาชิกที่ต้องหารรอบนี้</label>
+            <button type="button" onclick="toggleAllFuelMembers()" class="text-[10px] text-orange-400 hover:underline">เลือกทั้งหมด</button>
+          </div>
+          <div id="fuelMembersCheckboxes" class="flex flex-wrap gap-2.5 text-xs"></div>
+        </div>
+
+        <!-- พรีวิวการหารแบบเรียลไทม์ -->
+        <div class="p-3 bg-orange-950/30 border border-orange-500/40 rounded-2xl flex justify-between items-center">
+          <span class="text-xs text-orange-200">หาร <strong id="fuelPreviewCount">0</strong> คน ตกคนละ:</span>
+          <span id="fuelPreviewPerPerson" class="text-lg font-black text-orange-300">0 ฿</span>
+        </div>
+      </div>
+
+      <div class="flex gap-2 mt-5">
+        <button onclick="closeFuelBillModal()" class="flex-1 bg-slate-800 hover:bg-slate-700 py-2.5 rounded-xl text-xs font-medium text-slate-300">ยกเลิก</button>
+        <button onclick="saveFuelBillSubmit()" class="flex-1 bg-orange-600 hover:bg-orange-500 py-2.5 rounded-xl text-xs font-bold text-white shadow-lg shadow-orange-600/20">💾 บันทึกบิลน้ำมัน</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal ยืนยันข้อมูลที่สแกนได้จากสลิป (OCR Verification) -->
   <div id="slipConfirmModal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-[95] hidden flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-emerald-500/50 rounded-3xl max-w-sm w-full shadow-2xl p-6 relative">
@@ -175,7 +243,7 @@
     </div>
   </div>
 
-  <!-- Modal จัดการประเภทบิลค่าใช้จ่ายประจำ (เพิ่มกำหนดวันชำระทุกเดือน) -->
+  <!-- Modal จัดการประเภทบิลค่าใช้จ่ายประจำ -->
   <div id="billCatModal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-[90] hidden flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-emerald-500/50 rounded-3xl max-w-sm w-full shadow-2xl p-6 relative overflow-hidden">
       <h3 class="text-base font-bold text-emerald-400 mb-1" id="billCatModalTitle">จัดการรายการบิลค่าใช้จ่ายประจำ</h3>
@@ -342,11 +410,12 @@
         <span class="text-2xl">🏡</span><span class="font-bold text-lg text-emerald-400 tracking-wide">บ้านพักเรา</span>
       </div>
       <div class="flex items-center bg-slate-900/90 p-1 rounded-2xl border border-slate-800 text-xs sm:text-sm overflow-x-auto w-full sm:w-auto">
-        <button id="tabBtn-overview" onclick="switchTab('overview')" class="px-3.5 py-1.5 rounded-xl font-medium transition bg-emerald-600 text-white whitespace-nowrap shadow-sm">📊 ภาพรวมบิล</button>
-        <button id="tabBtn-tx" onclick="switchTab('tx')" class="px-3.5 py-1.5 rounded-xl font-medium transition text-slate-400 hover:text-white whitespace-nowrap">📑 รายการ & Excel</button>
-        <button id="tabBtn-board" onclick="switchTab('board')" class="px-3.5 py-1.5 rounded-xl font-medium transition text-slate-400 hover:text-white whitespace-nowrap">📌 บอร์ดบ้าน</button>
-        <button id="tabBtn-analytics" onclick="switchTab('analytics')" class="px-3.5 py-1.5 rounded-xl font-medium transition text-slate-400 hover:text-white whitespace-nowrap">📈 สถิติ</button>
-        <button id="tabBtn-admin" onclick="switchTab('admin')" class="px-3.5 py-1.5 rounded-lg font-medium transition text-slate-400 hover:text-white whitespace-nowrap">📝 ตั้งค่า</button>
+        <button id="tabBtn-overview" onclick="switchTab('overview')" class="px-3 py-1.5 rounded-xl font-medium transition bg-emerald-600 text-white whitespace-nowrap shadow-sm">📊 ภาพรวมบิล</button>
+        <button id="tabBtn-fuel" onclick="switchTab('fuel')" class="px-3 py-1.5 rounded-xl font-medium transition text-slate-400 hover:text-white whitespace-nowrap">⛽ ค่าน้ำมัน</button>
+        <button id="tabBtn-tx" onclick="switchTab('tx')" class="px-3 py-1.5 rounded-xl font-medium transition text-slate-400 hover:text-white whitespace-nowrap">📑 Excel</button>
+        <button id="tabBtn-board" onclick="switchTab('board')" class="px-3 py-1.5 rounded-xl font-medium transition text-slate-400 hover:text-white whitespace-nowrap">📌 บอร์ด</button>
+        <button id="tabBtn-analytics" onclick="switchTab('analytics')" class="px-3 py-1.5 rounded-xl font-medium transition text-slate-400 hover:text-white whitespace-nowrap">📈 สถิติ</button>
+        <button id="tabBtn-admin" onclick="switchTab('admin')" class="px-3 py-1.5 rounded-xl font-medium transition text-slate-400 hover:text-white whitespace-nowrap">📝 ตั้งค่า</button>
       </div>
       
       <!-- ตัวเปลี่ยนเดือน -->
@@ -546,6 +615,43 @@
       </div>
     </div>
 
+    <!-- ================= TAB 1.5: WEEKLY FUEL SHARING ================= -->
+    <div id="tab-fuel" class="hidden space-y-6">
+      <!-- การ์ดสรุปค่าน้ำมันประจำเดือน -->
+      <div class="bg-gradient-to-br from-orange-950/40 via-slate-900 to-slate-900 border border-orange-500/30 rounded-3xl p-6 shadow-xl space-y-4">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-orange-500/20 pb-4">
+          <div>
+            <div class="text-xs font-semibold uppercase tracking-wider text-orange-400 mb-1">⛽ โหมดหารค่าน้ำมันรายอาทิตย์ (<span id="fuelMonthText">เดือนนี้</span>)</div>
+            <div class="text-4xl font-black text-white" id="fuelMonthTotal">0 <span class="text-sm text-orange-400 font-normal">บาท</span></div>
+          </div>
+          <div class="flex items-center gap-2 w-full sm:w-auto">
+            <span id="badgeLockFuel" class="text-[10px] px-2.5 py-1 rounded-full font-bold"></span>
+            <button onclick="openFuelBillModal('new')" class="flex-1 sm:flex-initial bg-orange-600 hover:bg-orange-500 text-white text-xs px-4 py-2.5 rounded-xl font-bold shadow-lg shadow-orange-600/20 transition">
+              + ลงบิลค่าน้ำมันรายอาทิตย์
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3 text-center">
+          <div class="bg-slate-950/70 border border-slate-800 rounded-2xl p-3">
+            <div class="text-[10px] text-slate-400">จำนวนรอบในเดือนนี้</div>
+            <div class="text-lg font-black text-slate-100 mt-0.5" id="fuelRoundCount">0 รอบ</div>
+          </div>
+          <div class="bg-slate-950/70 border border-emerald-900/50 rounded-2xl p-3">
+            <div class="text-[10px] text-emerald-400">โอนเข้ามาแล้ว</div>
+            <div class="text-lg font-black text-emerald-300 mt-0.5" id="fuelMonthCollected">0 ฿</div>
+          </div>
+          <div class="bg-slate-950/70 border border-rose-900/50 rounded-2xl p-3">
+            <div class="text-[10px] text-rose-400">ค้างรับทั้งหมด</div>
+            <div class="text-lg font-black text-rose-300 mt-0.5" id="fuelMonthRemaining">0 ฿</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- รายการบิลค่าน้ำมันแต่ละอาทิตย์ -->
+      <div id="fuelBillsList" class="space-y-4"></div>
+    </div>
+
     <!-- ================= TAB 2: TRANSACTIONS ================= -->
     <div id="tab-tx" class="hidden space-y-6">
       <div class="flex justify-between items-center bg-slate-900 border border-slate-800 p-5 rounded-3xl shadow-xl">
@@ -604,6 +710,14 @@
             <div>
               <div class="font-bold text-slate-200 text-xs">🏠 ล็อกการลงบิล & จัดการประเภทบิล</div>
               <div class="text-[10px] text-slate-400">ต้องใส่รหัสเมื่อลงบิลค่าบ้าน หรือเพิ่ม/ลดรายการบิล</div>
+            </div>
+          </label>
+
+          <label class="flex items-center gap-3 p-3.5 bg-slate-950/70 rounded-2xl border border-slate-800/80 cursor-pointer hover:border-amber-500/40 transition">
+            <input type="checkbox" id="lockFuelCb" class="w-5 h-5 accent-amber-500 rounded cursor-pointer">
+            <div>
+              <div class="font-bold text-slate-200 text-xs">⛽ ล็อกการจัดการบิลค่าน้ำมัน</div>
+              <div class="text-[10px] text-slate-400">ต้องใส่รหัสเมื่อเพิ่ม แก้ไข หรือลบรอบค่าน้ำมัน</div>
             </div>
           </label>
 
@@ -770,7 +884,7 @@
     let settings = { fundRate: 0, initialFund: 0, locks: {}, billCategories: null, fundCategories: null };
     let currentUploadConfig = null, currentGallerySlips = [], currentGalleryIndex = 0, currentGalleryConfig = null;
     let chartInstance = null, donutChartInstance = null, fundDonutInstance = null;
-    let activeEditingCatId = null, activeEditingFundCatId = null, activeEditingMemberId = null;
+    let activeEditingCatId = null, activeEditingFundCatId = null, activeEditingMemberId = null, activeEditingFuelId = null;
 
     let latestOwedRefundMap = {};
     let latestOwedDepositMap = {};
@@ -778,7 +892,7 @@
 
     let fundWithdrawItems = [];
 
-    window.cachedSlips = { house: {}, fund: {}, sharedBill: {} };
+    window.cachedSlips = { house: {}, fuel: {}, fund: {}, sharedBill: {} };
     window.cachedFundSlips = {};
 
     function formatMoney(num) {
@@ -914,6 +1028,7 @@
       
       setSafeText('currentMonthText', displayStr);
       setSafeText('overviewMonthText', displayStr);
+      setSafeText('fuelMonthText', displayStr);
       setSafeText('reminderMonthText', displayStr);
       setSafeText('logMonthText', displayStr);
       setSafeText('statusMonthText', displayStr);
@@ -946,13 +1061,15 @@
     }
 
     function switchTab(tabId) {
-      ['overview', 'tx', 'board', 'analytics', 'admin'].forEach(tab => {
+      ['overview', 'fuel', 'tx', 'board', 'analytics', 'admin'].forEach(tab => {
         const el = document.getElementById(`tab-${tab}`);
         const btn = document.getElementById(`tabBtn-${tab}`);
         if (el) el.classList.toggle('hidden', tab !== tabId);
         if (btn) btn.className = tab === tabId 
-          ? "px-3.5 py-1.5 rounded-xl font-medium transition bg-emerald-600 text-white shadow-sm" 
-          : "px-3.5 py-1.5 rounded-xl font-medium transition text-slate-400 hover:text-white";
+          ? (tab === 'fuel'
+              ? "px-3 py-1.5 rounded-xl font-medium transition bg-orange-600 text-white whitespace-nowrap shadow-sm"
+              : "px-3 py-1.5 rounded-xl font-medium transition bg-emerald-600 text-white whitespace-nowrap shadow-sm")
+          : "px-3 py-1.5 rounded-xl font-medium transition text-slate-400 hover:text-white whitespace-nowrap";
       });
       if (tabId === 'analytics') renderChart();
       if (tabId === 'admin') {
@@ -968,6 +1085,7 @@
       const locks = settings.locks || {};
       const badgeConfig = [
         { id: 'badgeLockBills', locked: !!locks.bills },
+        { id: 'badgeLockFuel', locked: !!locks.fuel },
         { id: 'badgeLockShared', locked: !!locks.shared },
         { id: 'badgeLockFund', locked: !!locks.fund },
         { id: 'badgeLockMembers', locked: !!locks.members }
@@ -987,11 +1105,13 @@
       });
 
       const cbBills = document.getElementById('lockBillsCb');
+      const cbFuel = document.getElementById('lockFuelCb');
       const cbShared = document.getElementById('lockSharedCb');
       const cbFund = document.getElementById('lockFundCb');
       const cbMembers = document.getElementById('lockMembersCb');
 
       if (cbBills) cbBills.checked = !!locks.bills;
+      if (cbFuel) cbFuel.checked = !!locks.fuel;
       if (cbShared) cbShared.checked = !!locks.shared;
       if (cbFund) cbFund.checked = !!locks.fund;
       if (cbMembers) cbMembers.checked = !!locks.members;
@@ -1004,6 +1124,7 @@
 
       const locks = {
         bills: document.getElementById('lockBillsCb')?.checked || false,
+        fuel: document.getElementById('lockFuelCb')?.checked || false,
         shared: document.getElementById('lockSharedCb')?.checked || false,
         fund: document.getElementById('lockFundCb')?.checked || false,
         members: document.getElementById('lockMembersCb')?.checked || false
@@ -1012,6 +1133,255 @@
       db.ref('settings/locks').set(locks).then(() => {
         customAlert("บันทึกการตั้งค่าล็อกระบบเรียบร้อยแล้ว!", "✅");
       }).catch(err => customAlert("เกิดข้อผิดพลาด: " + err.message, "❌"));
+    }
+
+    // ==========================================
+    // ⛽ โหมดหารค่าน้ำมันรายอาทิตย์ (Weekly Fuel Sharing)
+    // ==========================================
+    function setFuelWeekPreset(weekNum) {
+      setSafeValue('fuelTitleInput', `ค่าน้ำมัน สัปดาห์ที่ ${weekNum}`);
+    }
+
+    function updateFuelSplitPreview() {
+      const amt = Number(document.getElementById('fuelAmountInput')?.value) || 0;
+      const checkedCount = document.querySelectorAll('.fuel-member-cb:checked').length;
+      setSafeText('fuelPreviewCount', checkedCount);
+      const perPerson = checkedCount > 0 ? Math.round((amt / checkedCount) * 100) / 100 : 0;
+      setSafeText('fuelPreviewPerPerson', `${formatMoney(perPerson)} ฿`);
+    }
+
+    function toggleAllFuelMembers() {
+      const cbs = document.querySelectorAll('.fuel-member-cb');
+      const allChecked = Array.from(cbs).every(cb => cb.checked);
+      cbs.forEach(cb => cb.checked = !allChecked);
+      updateFuelSplitPreview();
+    }
+
+    async function openFuelBillModal(fuelId = 'new') {
+      if (!(await verifyPermission('fuel'))) return;
+      activeEditingFuelId = fuelId;
+
+      const curData = (allMonthsData && allMonthsData[currentMonth]) || {};
+      const existing = fuelId !== 'new' && curData.fuelBills ? curData.fuelBills[fuelId] : null;
+      const selectedParticipants = existing && Array.isArray(existing.participants) ? existing.participants : null;
+
+      // วาดเช็กบ็อกซ์สมาชิก (ค่าเริ่มต้นติ๊กทุกคนที่ active เช่น 4 คน)
+      const cbContainer = document.getElementById('fuelMembersCheckboxes');
+      if (cbContainer) {
+        cbContainer.innerHTML = '';
+        Object.entries(members).filter(([_, m]) => m && m.active).forEach(([id, m]) => {
+          const isChecked = selectedParticipants ? selectedParticipants.includes(id) : true;
+          cbContainer.innerHTML += `
+            <label class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 px-2.5 py-1.5 rounded-xl cursor-pointer hover:border-orange-500/50">
+              <input type="checkbox" value="${id}" ${isChecked ? 'checked' : ''} onchange="updateFuelSplitPreview()" class="fuel-member-cb w-4 h-4 accent-orange-500">
+              <span class="text-slate-200">${m.name}</span>
+            </label>`;
+        });
+      }
+
+      if (existing) {
+        setSafeText('fuelModalTitle', '✏️ แก้ไขบิลค่าน้ำมันรายอาทิตย์');
+        setSafeValue('fuelTitleInput', existing.title || '');
+        setSafeValue('fuelAmountInput', existing.totalAmount || '');
+        setSafeValue('fuelDateInput', existing.isoDate || '');
+        setSafeValue('fuelNoteInput', existing.note || '');
+      } else {
+        const existingCount = curData.fuelBills ? Object.keys(curData.fuelBills).length : 0;
+        const todayIso = new Date().toISOString().slice(0, 10);
+        setSafeText('fuelModalTitle', '⛽ ลงบิลค่าน้ำมันรายอาทิตย์');
+        setSafeValue('fuelTitleInput', `ค่าน้ำมัน สัปดาห์ที่ ${existingCount + 1}`);
+        setSafeValue('fuelAmountInput', '');
+        setSafeValue('fuelDateInput', todayIso);
+        setSafeValue('fuelNoteInput', '');
+      }
+
+      updateFuelSplitPreview();
+      const modal = document.getElementById('fuelBillModal');
+      if (modal) modal.classList.remove('hidden');
+    }
+
+    function closeFuelBillModal() {
+      const modal = document.getElementById('fuelBillModal');
+      if (modal) modal.classList.add('hidden');
+      activeEditingFuelId = null;
+    }
+
+    function saveFuelBillSubmit() {
+      const title = document.getElementById('fuelTitleInput')?.value.trim();
+      const totalAmount = Number(document.getElementById('fuelAmountInput')?.value) || 0;
+      const isoDate = document.getElementById('fuelDateInput')?.value || new Date().toISOString().slice(0, 10);
+      const note = document.getElementById('fuelNoteInput')?.value.trim() || '';
+      const participants = Array.from(document.querySelectorAll('.fuel-member-cb:checked')).map(cb => cb.value);
+
+      if (!title) return customAlert("กรุณาระบุชื่อรอบ/สัปดาห์", "⚠️");
+      if (totalAmount <= 0) return customAlert("กรุณาระบุราคาน้ำมันรวมให้มากกว่า 0", "⚠️");
+      if (participants.length === 0) return customAlert("กรุณาเลือกสมาชิกที่ต้องหารอย่างน้อย 1 คน", "⚠️");
+
+      const fuelId = activeEditingFuelId === 'new' ? `fuel_${Date.now()}` : activeEditingFuelId;
+      const payload = {
+        title,
+        totalAmount,
+        isoDate,
+        note,
+        participants
+      };
+      if (activeEditingFuelId === 'new') {
+        payload.createdAt = Date.now();
+      }
+
+      db.ref(`bills/${currentMonth}/fuelBills/${fuelId}`).update(payload).then(() => {
+        closeFuelBillModal();
+        customAlert(`บันทึกบิล "${title}" เรียบร้อย!\nหาร ${participants.length} คน ตกคนละ ${formatMoney(Math.round((totalAmount / participants.length) * 100) / 100)} ฿`, "⛽");
+      }).catch(err => customAlert("เกิดข้อผิดพลาด: " + err.message, "❌"));
+    }
+
+    async function deleteFuelBill(fuelId) {
+      if (!(await verifyPermission('fuel'))) return;
+      if (!confirm("ต้องการลบรอบบิลค่าน้ำมันนี้ใช่หรือไม่?")) return;
+      db.ref(`bills/${currentMonth}/fuelBills/${fuelId}`).remove().then(() => {
+        customAlert("ลบบิลค่าน้ำมันเรียบร้อย!", "✅");
+      }).catch(err => customAlert("เกิดข้อผิดพลาด: " + err.message, "❌"));
+    }
+
+    function renderFuelTab(curData) {
+      const container = document.getElementById('fuelBillsList');
+      if (!container) return;
+
+      const fuelBillsObj = (curData && curData.fuelBills) || {};
+      const entries = Object.entries(fuelBillsObj).filter(([_, fb]) => fb && typeof fb === 'object');
+
+      // เรียงรอบล่าสุดขึ้นบน
+      entries.sort((a, b) => (b[1].createdAt || 0) - (a[1].createdAt || 0));
+
+      window.cachedSlips.fuel = {};
+
+      let monthTotal = 0;
+      let monthCollected = 0;
+      let monthRemaining = 0;
+
+      if (entries.length === 0) {
+        container.innerHTML = `
+          <div class="bg-slate-900/90 border border-slate-800 rounded-3xl p-8 text-center space-y-2">
+            <div class="text-4xl">⛽</div>
+            <div class="text-sm font-bold text-slate-300">ยังไม่มีรายการค่าน้ำมันในเดือนนี้</div>
+            <div class="text-xs text-slate-500">กดปุ่ม "+ ลงบิลค่าน้ำมันรายอาทิตย์" ด้านบนเพื่อสร้างรอบหารค่าน้ำมัน</div>
+          </div>`;
+        setSafeHTML('fuelMonthTotal', `0 <span class="text-sm text-orange-400 font-normal">บาท</span>`);
+        setSafeText('fuelRoundCount', '0 รอบ');
+        setSafeText('fuelMonthCollected', '0 ฿');
+        setSafeText('fuelMonthRemaining', '0 ฿');
+        return;
+      }
+
+      container.innerHTML = '';
+
+      entries.forEach(([fuelId, fb]) => {
+        const totalAmt = Number(fb.totalAmount) || 0;
+        const participants = Array.isArray(fb.participants) && fb.participants.length > 0
+          ? fb.participants
+          : Object.keys(members).filter(id => members[id] && members[id].active);
+        const divCount = participants.length || 1;
+        const perPerson = Math.round((totalAmt / divCount) * 100) / 100;
+        const payObj = fb.payments || {};
+
+        let roundCollected = 0;
+        let paidMemberCount = 0;
+
+        let memberCardsHTML = '';
+        participants.forEach(mId => {
+          const m = members[mId];
+          const mName = (m && m.name) || 'สมาชิก';
+          const pData = payObj[mId] || { paidAmount: 0, slips: {} };
+          const paid = Number(pData.paidAmount) || 0;
+          const slipsObj = pData.slips || {};
+          const slips = Array.isArray(slipsObj)
+            ? slipsObj.map((s, i) => ({ ...s, id: i }))
+            : Object.keys(slipsObj).map(k => ({ ...slipsObj[k], id: k }));
+
+          const cacheKey = `${fuelId}__${mId}`;
+          window.cachedSlips.fuel[cacheKey] = { slips, fuelId, memberId: mId, memberName: mName, title: fb.title };
+
+          roundCollected += paid;
+          const remaining = Math.max(0, Math.round((perPerson - paid) * 100) / 100);
+          const isPaidFull = paid >= perPerson - 0.01 && perPerson > 0;
+          if (isPaidFull) paidMemberCount++;
+
+          let statusBadge = isPaidFull
+            ? `<span class="bg-emerald-950 text-emerald-400 border border-emerald-800 px-2 py-0.5 rounded-full text-[10px] font-bold">✅ โอนครบแล้ว</span>`
+            : (paid > 0
+                ? `<span class="bg-amber-950 text-amber-400 border border-amber-800 px-2 py-0.5 rounded-full text-[10px] font-bold">ค้าง ${formatMoney(remaining)} ฿</span>`
+                : `<span class="bg-slate-800 text-slate-300 border border-slate-700 px-2 py-0.5 rounded-full text-[10px] font-bold">รอโอน ${formatMoney(perPerson)} ฿</span>`);
+
+          memberCardsHTML += `
+            <div class="bg-slate-950/75 border ${isPaidFull ? 'border-emerald-800/50' : 'border-slate-800'} p-3.5 rounded-2xl flex flex-col justify-between text-center">
+              <div>
+                <h4 class="text-sm font-bold text-slate-200 truncate mb-1.5">${mName}</h4>
+                ${statusBadge}
+                ${paid > 0 && !isPaidFull ? `<div class="text-[10px] text-slate-400 mt-1">โอนแล้ว ${formatMoney(paid)} ฿</div>` : ''}
+              </div>
+              <div class="flex gap-1.5 mt-3 pt-2.5 border-t border-slate-800">
+                ${slips.length ? `<button onclick="openGalleryFromCache('fuel', '${cacheKey}')" class="text-[10px] text-blue-400 underline flex-1 text-center py-1.5">ดูสลิป (${slips.length})</button>` : ''}
+                <button onclick="triggerUploadSlip('${mId}', 'fuel', ${remaining > 0 ? remaining : perPerson}, '${fuelId}')" class="bg-orange-700/80 hover:bg-orange-600 py-1.5 rounded-xl text-white text-[10px] transition border border-orange-600/50 flex-1 text-center font-medium">+ แนบสลิป</button>
+              </div>
+            </div>`;
+        });
+
+        monthTotal += totalAmt;
+        monthCollected += Math.min(roundCollected, totalAmt);
+        const roundRem = Math.max(0, Math.round((totalAmt - roundCollected) * 100) / 100);
+        monthRemaining += roundRem;
+
+        const progressPct = totalAmt > 0 ? Math.min(100, (roundCollected / totalAmt) * 100) : 0;
+        const dateDisplay = fb.isoDate ? fb.isoDate.split('-').reverse().join('/') : '';
+
+        container.innerHTML += `
+          <div class="bg-slate-900/95 border border-orange-500/30 rounded-3xl p-5 shadow-xl space-y-4">
+            <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-800 pb-3.5">
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="text-base font-bold text-orange-300">⛽ ${fb.title || 'ค่าน้ำมัน'}</h3>
+                  ${paidMemberCount === divCount
+                    ? `<span class="bg-emerald-950 text-emerald-300 border border-emerald-700 text-[10px] px-2 py-0.5 rounded-full font-bold">✅ เก็บครบแล้ว</span>`
+                    : `<span class="bg-orange-950 text-orange-300 border border-orange-700/70 text-[10px] px-2 py-0.5 rounded-full font-bold">โอนแล้ว ${paidMemberCount}/${divCount} คน</span>`}
+                </div>
+                <div class="text-[11px] text-slate-400 mt-1">
+                  ${dateDisplay ? `📅 ${dateDisplay}` : ''} ${fb.note ? `• ${fb.note}` : ''}
+                </div>
+              </div>
+              <div class="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
+                <div class="text-left sm:text-right">
+                  <div class="text-xs text-slate-400">รวม <strong class="text-white">${formatMoney(totalAmt)} ฿</strong> (หาร ${divCount} คน)</div>
+                  <div class="text-base font-black text-orange-400">${formatMoney(perPerson)} ฿/คน</div>
+                </div>
+                <div class="flex gap-1.5">
+                  <button onclick="openFuelBillModal('${fuelId}')" class="bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs px-2.5 py-1.5 rounded-xl border border-slate-700" title="แก้ไข">✏️</button>
+                  <button onclick="deleteFuelBill('${fuelId}')" class="bg-slate-800 hover:bg-rose-900/70 text-rose-400 text-xs px-2.5 py-1.5 rounded-xl border border-slate-700" title="ลบ">🗑️</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- แถบความคืบหน้าการโอน -->
+            <div class="space-y-1">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-slate-400">ยอดโอนเข้าแล้ว: <strong class="text-emerald-400">${formatMoney(roundCollected)} ฿</strong> / ${formatMoney(totalAmt)} ฿</span>
+                <span class="text-slate-400">${roundRem > 0 ? `ค้างอีก <strong class="text-rose-400">${formatMoney(roundRem)} ฿</strong>` : '<strong class="text-emerald-400">ครบ 100%</strong>'}</span>
+              </div>
+              <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                <div class="h-full rounded-full transition-all duration-500 ${paidMemberCount === divCount ? 'bg-gradient-to-r from-emerald-600 to-emerald-400' : 'bg-gradient-to-r from-orange-600 to-amber-400'}" style="width: ${progressPct}%"></div>
+              </div>
+            </div>
+
+            <!-- การ์ดสมาชิกที่ต้องหารในรอบนี้ -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+              ${memberCardsHTML}
+            </div>
+          </div>`;
+      });
+
+      setSafeHTML('fuelMonthTotal', `${formatMoney(monthTotal)} <span class="text-sm text-orange-400 font-normal">บาท</span>`);
+      setSafeText('fuelRoundCount', `${entries.length} รอบ`);
+      setSafeText('fuelMonthCollected', `${formatMoney(monthCollected)} ฿`);
+      setSafeText('fuelMonthRemaining', `${formatMoney(monthRemaining)} ฿`);
     }
 
     // ==========================================
@@ -1211,7 +1581,6 @@
       });
     }
 
-    // 🔔 แสดงกล่องแจ้งเตือนวันครบกำหนดชำระบิลประจำเดือน
     function renderBillDueReminders(breakdownItems, curData) {
       const box = document.getElementById('billDueRemindersBox');
       const listEl = document.getElementById('billDueRemindersList');
@@ -1234,7 +1603,6 @@
 
       const paidBills = (curData && curData.paidBills) || {};
 
-      // เรียงตามสถานะ: ยังไม่จ่าย + ใกล้ครบกำหนด/เลยกำหนด ขึ้นก่อน
       const enriched = itemsWithDue.map(it => {
         const clampedDay = Math.min(Number(it.dueDay), lastDayOfMonth);
         const dueDate = new Date(yInt, mInt - 1, clampedDay);
@@ -1299,7 +1667,6 @@
       });
     }
 
-    // ปุ่มลัด: เปิดหน้าต่างเบิกแบบสำรองจ่ายส่วนตัว 100% พร้อมเติมชื่อบิลและยอดให้อัตโนมัติ
     function quickAdvanceBill(billName, billAmt) {
       openFundWithdrawModal();
       setSafeValue('fundWithPaySource', 'personal');
@@ -1354,7 +1721,7 @@
     }
 
     // ==========================================
-    // 🛒 จัดการรายการสินค้าในสลิปเดียว (Itemized Split Form Logic)
+    // 🛒 จัดการรายการสินค้าในสลิปเดียว
     // ==========================================
     function initFundWithdrawItems() {
       const cats = getActiveFundCategories();
@@ -1443,7 +1810,7 @@
     }
 
     // ==========================================
-    // 🔍 ระบบสแกนสลิปอัจฉริยะ (Tesseract OCR + Regex Parser)
+    // 🔍 ระบบสแกนสลิปอัจฉริยะ (Tesseract OCR)
     // ==========================================
     function prepareImageForOCR(file) {
       return new Promise((resolve) => {
@@ -1718,7 +2085,7 @@
     }
 
     // ==========================================
-    // 📊 คำนวณยอดเงินทั้งหมด + แจ้งเตือนบิล + แก้โหลดบาร์สุทธิหลังหักเงินคืน
+    // 📊 คำนวณยอดเงินทั้งหมด + ค่าน้ำมันรายอาทิตย์ + แจ้งเตือนบิล
     // ==========================================
     function calculateAndRender() {
       const activeEntries = Object.entries(members).filter(([_, m]) => m && m.active);
@@ -1728,6 +2095,9 @@
       const curData = (allMonthsData && allMonthsData[currentMonth]) || {};
       const savedItems = curData.items || {};
       const cats = getActiveCategories();
+
+      // เรนเดอร์แท็บค่าน้ำมันรายอาทิตย์
+      renderFuelTab(curData);
 
       let totalHouseBill = 0;
       const breakdownItems = [];
@@ -1756,7 +2126,6 @@
         });
       });
 
-      // แสดงแจ้งเตือนวันครบกำหนดชำระบิลประจำเดือน
       renderBillDueReminders(breakdownItems, curData);
 
       const totalPerPerson = Math.round(totalHouseBill / activeCount);
@@ -1950,7 +2319,6 @@
         const directPaid = memberDirectPaid[name] || 0;
         const reimb = memberReimbursed[name] || 0;
 
-        // ยอดเงินสุทธิที่ออกจริงหลังหักเงินที่รับคืนแล้ว (ใช้สำหรับวาดความยาวหลอดให้ตรงความเป็นจริง)
         const netContributed = Math.max(0, (out + settled + directPaid) - reimb);
         memberNetContributed[name] = netContributed;
 
@@ -1976,7 +2344,6 @@
       const freeUsableCash = Math.max(0, actualBankBalance - totalPendingRefund);
       const stillNeedFromFriends = Math.max(0, totalPendingRefund - cashReadyToReimburse);
 
-      // อัปเดตกล่องแสดงสถานะเงิน 3 ส่วนบนสุด
       setSafeHTML('dashFundBankTotal', `${formatMoney(actualBankBalance)} <span class="text-xs font-normal text-slate-400">บาท</span>`);
       setSafeText('dashFundBankSub', settleEscrowPool > 0 
         ? `รวมเงินโอนเคลียร์รอคืน ${formatMoney(settleEscrowPool)} ฿` 
@@ -2017,7 +2384,6 @@
         if (btnReimburse) btnReimburse.classList.add('hidden');
       }
 
-      // 3. แผงโหลดบาร์ & คำนวณเงินคืนเฉพาะส่วนที่สำรองจ่าย
       const settlementPanel = document.getElementById('fundDeficitSettlementPanel');
       const summaryBoxEl = document.getElementById('reimbursementSummaryBox');
       const barsListEl = document.getElementById('fundDeficitBarsList');
@@ -2069,7 +2435,6 @@
             ${actionButtonsHTML}
           `;
 
-          // ใช้ยอดสุทธิหลังหักเงินคืนแล้ว (memberNetContributed) เป็นความยาวหลอด
           const maxContrib = Math.max(...memberNamesList.map(n => memberNetContributed[n] || 0), deficitFairSharePerPerson, 1);
           const maxScale = maxContrib * 1.15;
           const fairSharePct = Math.min(96, (deficitFairSharePerPerson / maxScale) * 100);
@@ -2116,7 +2481,6 @@
                   ${statusBadge}
                 </div>
 
-                <!-- แทบโหลดบาร์ (Progress Bar) คำนวณจากยอดสุทธิหลังหักเงินคืน -->
                 <div class="relative w-full h-3 bg-slate-800 rounded-full overflow-visible">
                   <div class="h-full rounded-full transition-all duration-500 ${barGradient}" style="width: ${barPct}%"></div>
                   <div class="absolute -top-1 -bottom-1 w-0.5 bg-white shadow-[0_0_6px_#fff] z-10" style="left: ${fairSharePct}%" title="เกณฑ์เฉลี่ย ${formatMoney(deficitFairSharePerPerson)} ฿/คน"></div>
@@ -2776,8 +3140,8 @@
       }).catch(err => customAlert("เกิดข้อผิดพลาด: " + err.message, "❌"));
     }
 
-    function triggerUploadSlip(memberId, paymentType, expectedAmt) {
-      currentUploadConfig = { memberId, paymentType, expectedAmt: expectedAmt > 0 ? expectedAmt : 0 };
+    function triggerUploadSlip(memberId, paymentType, expectedAmt, extraId = null) {
+      currentUploadConfig = { memberId, paymentType, expectedAmt: expectedAmt > 0 ? expectedAmt : 0, fuelId: extraId };
       const fileInput = document.getElementById('slipInput');
       if (fileInput) fileInput.click();
     }
@@ -2790,7 +3154,7 @@
       if (overlay) overlay.classList.remove('hidden');
       setSafeText('loadingStatusText', '🔍 กำลังเตรียมภาพเพื่อสแกน...');
 
-      const { expectedAmt, memberId, paymentType, purpose, note, buyer, paySource, items, reimburseType, fromMember, toMember } = currentUploadConfig;
+      const { expectedAmt, memberId, paymentType, purpose, note, buyer, paySource, items, reimburseType, fromMember, toMember, fuelId } = currentUploadConfig;
 
       try {
         const resizedImage = await prepareImageForOCR(file);
@@ -2825,7 +3189,19 @@
         const resData = await res.json();
         if (!resData.success) throw new Error("อัปโหลดรูปภาพไม่สำเร็จ");
 
-        if (paymentType === 'fundDeposit') {
+        if (paymentType === 'fuel' && fuelId) {
+          const dbPath = `bills/${currentMonth}/fuelBills/${fuelId}/payments/${memberId}`;
+          const snap = await db.ref(dbPath).once('value');
+          const d = snap.val() || { paidAmount: 0 };
+          await db.ref(dbPath).update({ paidAmount: Math.round((Number(d.paidAmount || 0) + finalAmount) * 100) / 100 });
+          await db.ref(`${dbPath}/slips`).push({
+            url: resData.data.url,
+            amount: finalAmount,
+            slipTime: finalSlipTime,
+            date: new Date().toLocaleDateString('th-TH')
+          });
+          customAlert(`บันทึกสลิปค่าน้ำมันเรียบร้อย!\nยอดโอน: ${formatMoney(finalAmount)} บาท`, "⛽");
+        } else if (paymentType === 'fundDeposit') {
           await db.ref(`bills/${currentMonth}/fundDeposits`).push({
             memberId: memberId,
             purpose: purpose || 'general',
@@ -2900,10 +3276,20 @@
     }
 
     function openGalleryFromCache(cacheType, cacheKey) {
-      const slips = (window.cachedSlips[cacheType] && window.cachedSlips[cacheType][cacheKey]) || [];
-      currentGallerySlips = slips; currentGalleryIndex = 0; currentGalleryConfig = { memberId: cacheKey, paymentType: cacheType };
-      const mName = (members[cacheKey] && members[cacheKey].name) || 'สมาชิก';
-      setSafeText('modalSlipTitle', `${mName} (สลิปค่าบ้าน)`);
+      if (cacheType === 'fuel') {
+        const entry = window.cachedSlips.fuel && window.cachedSlips.fuel[cacheKey];
+        if (!entry || !entry.slips.length) return;
+        currentGallerySlips = entry.slips;
+        currentGalleryIndex = 0;
+        currentGalleryConfig = { paymentType: 'fuel', fuelId: entry.fuelId, memberId: entry.memberId };
+        setSafeText('modalSlipTitle', `${entry.memberName} (${entry.title || 'สลิปค่าน้ำมัน'})`);
+      } else {
+        const slips = (window.cachedSlips[cacheType] && window.cachedSlips[cacheType][cacheKey]) || [];
+        currentGallerySlips = slips; currentGalleryIndex = 0; currentGalleryConfig = { memberId: cacheKey, paymentType: cacheType };
+        const mName = (members[cacheKey] && members[cacheKey].name) || 'สมาชิก';
+        setSafeText('modalSlipTitle', `${mName} (สลิปค่าบ้าน)`);
+      }
+
       const btnDel = document.getElementById('btnDeleteSlip');
       if (btnDel) {
         btnDel.classList.remove('hidden');
@@ -2937,8 +3323,8 @@
       const s = currentGallerySlips[currentGalleryIndex];
       const img = document.getElementById('modalSlipImg');
       if (img) img.src = s.url;
-      setSafeHTML('modalSlipCount', `สลิปใบที่ ${currentGalleryIndex + 1} / ${currentGallerySlips.length}${s.amount > 0 ? `<br>ยอดโอน: ${s.amount} ฿` : ''}`);
-      setSafeText('modalSlipNote', s.date ? `วันที่: ${s.date}` : '');
+      setSafeHTML('modalSlipCount', `สลิปใบที่ ${currentGalleryIndex + 1} / ${currentGallerySlips.length}${s.amount > 0 ? `<br>ยอดโอน: ${formatMoney(s.amount)} ฿` : ''}`);
+      setSafeText('modalSlipNote', s.slipTime ? `เวลา: ${formatDisplayDateTime(s.slipTime, s.date)}` : (s.date ? `วันที่: ${s.date}` : ''));
       const btnPrev = document.getElementById('btnPrevSlip');
       const btnNext = document.getElementById('btnNextSlip');
       if (btnPrev) btnPrev.classList.toggle('hidden', currentGalleryIndex === 0);
@@ -2951,13 +3337,16 @@
     async function deleteCurrentSlip() {
       if (!currentGalleryConfig || currentGallerySlips.length === 0) return;
       const slipToDelete = currentGallerySlips[currentGalleryIndex];
-      const { memberId } = currentGalleryConfig;
-      let dbPath = `bills/${currentMonth}/payments/${memberId}`;
+      const { memberId, paymentType, fuelId } = currentGalleryConfig;
+      let dbPath = paymentType === 'fuel' && fuelId
+        ? `bills/${currentMonth}/fuelBills/${fuelId}/payments/${memberId}`
+        : `bills/${currentMonth}/payments/${memberId}`;
+
       try {
         const snap = await db.ref(dbPath).once('value');
         const data = snap.val();
         if (data) {
-          const newPaidAmount = Math.max(0, Number(data.paidAmount) - Number(slipToDelete.amount));
+          const newPaidAmount = Math.max(0, Math.round((Number(data.paidAmount || 0) - Number(slipToDelete.amount || 0)) * 100) / 100);
           await db.ref(dbPath).update({ paidAmount: newPaidAmount });
           await db.ref(`${dbPath}/slips/${slipToDelete.id}`).remove();
         }
@@ -3003,6 +3392,24 @@
 
       const wsExpenses = XLSX.utils.aoa_to_sheet(expenseData);
       XLSX.utils.book_append_sheet(wb, wsExpenses, "สรุปบิลประจำเดือน");
+
+      // เพิ่มชีตค่าน้ำมันรายอาทิตย์ถ้ามีข้อมูล
+      if (curData.fuelBills && Object.keys(curData.fuelBills).length > 0) {
+        const fuelRows = [
+          ["รายงานค่าน้ำมันรายอาทิตย์ประจำเดือน", currentMonth], [],
+          ["รอบ/สัปดาห์", "วันที่", "ยอดรวม (บาท)", "จำนวนคนหาร", "ยอดต่อคน (บาท)", "โอนแล้ว (บาท)", "หมายเหตุ"]
+        ];
+        Object.values(curData.fuelBills).forEach(fb => {
+          if (!fb) return;
+          const total = Number(fb.totalAmount) || 0;
+          const pCount = (Array.isArray(fb.participants) && fb.participants.length) || activeCount;
+          const paidSum = Object.values(fb.payments || {}).reduce((s, p) => s + Number(p?.paidAmount || 0), 0);
+          fuelRows.push([fb.title || '-', fb.isoDate || '-', total, pCount, Math.round((total / pCount) * 100) / 100, paidSum, fb.note || '']);
+        });
+        const wsFuel = XLSX.utils.aoa_to_sheet(fuelRows);
+        XLSX.utils.book_append_sheet(wb, wsFuel, "ค่าน้ำมันรายอาทิตย์");
+      }
+
       XLSX.writeFile(wb, `รายงานค่าใช้จ่ายบ้านพัก_${currentMonth}.xlsx`);
     }
 
