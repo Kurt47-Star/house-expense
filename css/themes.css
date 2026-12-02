@@ -1,0 +1,654 @@
+/* ==========================================================================
+   css/themes.css — 16 Themes across 5 Tiers (Normal, Premium, Pro, Pro Max, Plus!)
+   Every theme supports both [data-mode="light"] and [data-mode="dark"]
+   ========================================================================== */
+
+/* ==========================================================================
+   1. NORMAL TIER (2 Themes)
+   ========================================================================== */
+
+/* 1.1 Apple Classic */
+[data-theme="apple"][data-mode="light"] {
+  --bg-base: #f2f2f7;
+  --bg-elevated: rgba(255, 255, 255, 0.82);
+  --bg-card: rgba(255, 255, 255, 0.88);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(120, 120, 128, 0.10);
+  --bg-input: rgba(120, 120, 128, 0.12);
+  --text-main: #1c1c1e;
+  --text-muted: #636366;
+  --text-soft: #8e8e93;
+  --border-color: rgba(60, 60, 67, 0.14);
+  --border-strong: rgba(60, 60, 67, 0.24);
+  --accent: #007aff;
+  --accent-2: #5856d6;
+  --accent-soft: rgba(0, 122, 255, 0.14);
+  --on-accent: #ffffff;
+  --wave-color: %23007aff;
+  --shadow-card: 0 6px 20px rgba(0, 0, 0, 0.06);
+}
+
+[data-theme="apple"][data-mode="dark"] {
+  --bg-base: #000000;
+  --bg-elevated: rgba(28, 28, 30, 0.82);
+  --bg-card: rgba(28, 28, 30, 0.88);
+  --bg-card-hover: #2c2c2e;
+  --bg-subtle: rgba(120, 120, 128, 0.18);
+  --bg-input: rgba(44, 44, 46, 0.85);
+  --text-main: #f5f5f7;
+  --text-muted: #98989d;
+  --text-soft: #636366;
+  --border-color: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --accent: #0a84ff;
+  --accent-2: #5e5ce6;
+  --accent-soft: rgba(10, 132, 255, 0.20);
+  --on-accent: #ffffff;
+  --wave-color: %230a84ff;
+}
+
+/* 1.2 Minimal Emerald */
+[data-theme="emerald"][data-mode="light"] {
+  --bg-base: #eef5f1;
+  --bg-elevated: rgba(255, 255, 255, 0.84);
+  --bg-card: rgba(255, 255, 255, 0.90);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(16, 185, 129, 0.09);
+  --bg-input: rgba(16, 185, 129, 0.08);
+  --text-main: #0f291e;
+  --text-muted: #4b6b5c;
+  --text-soft: #7c998b;
+  --border-color: rgba(16, 185, 129, 0.18);
+  --border-strong: rgba(16, 185, 129, 0.30);
+  --accent: #059669;
+  --accent-2: #0d9488;
+  --accent-soft: rgba(5, 150, 105, 0.14);
+  --on-accent: #ffffff;
+  --wave-color: %23059669;
+  --shadow-card: 0 6px 20px rgba(5, 150, 105, 0.08);
+}
+
+[data-theme="emerald"][data-mode="dark"] {
+  --bg-base: #07130e;
+  --bg-elevated: rgba(14, 32, 24, 0.82);
+  --bg-card: rgba(17, 38, 29, 0.86);
+  --bg-card-hover: rgba(24, 52, 40, 0.92);
+  --bg-subtle: rgba(52, 211, 153, 0.08);
+  --bg-input: rgba(12, 28, 21, 0.85);
+  --text-main: #ecfdf5;
+  --text-muted: #86b8a2;
+  --text-soft: #52826d;
+  --border-color: rgba(52, 211, 153, 0.15);
+  --border-strong: rgba(52, 211, 153, 0.28);
+  --accent: #10b981;
+  --accent-2: #14b8a6;
+  --accent-soft: rgba(16, 185, 129, 0.20);
+  --on-accent: #041f15;
+  --wave-color: %2310b981;
+}
+
+/* ==========================================================================
+   2. PREMIUM TIER (3 Themes)
+   ========================================================================== */
+
+/* 2.1 Matcha Zen */
+[data-theme="matcha"][data-mode="light"] {
+  --bg-base: #f3f6ec;
+  --bg-elevated: rgba(251, 253, 247, 0.82);
+  --bg-card: rgba(255, 255, 255, 0.86);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(101, 145, 58, 0.10);
+  --bg-input: rgba(101, 145, 58, 0.09);
+  --text-main: #233018;
+  --text-muted: #5b6d4a;
+  --text-soft: #889977;
+  --border-color: rgba(101, 145, 58, 0.20);
+  --border-strong: rgba(101, 145, 58, 0.34);
+  --accent: #65913a;
+  --accent-2: #84a94c;
+  --accent-soft: rgba(101, 145, 58, 0.15);
+  --on-accent: #ffffff;
+  --wave-color: %2365913a;
+  --shadow-card: 0 8px 24px rgba(85, 120, 48, 0.09);
+}
+
+[data-theme="matcha"][data-mode="dark"] {
+  --bg-base: #10160c;
+  --bg-elevated: rgba(25, 34, 19, 0.82);
+  --bg-card: rgba(30, 41, 23, 0.84);
+  --bg-card-hover: rgba(40, 54, 31, 0.92);
+  --bg-subtle: rgba(163, 207, 108, 0.09);
+  --bg-input: rgba(21, 29, 16, 0.85);
+  --text-main: #f1f7ea;
+  --text-muted: #9eb389;
+  --text-soft: #6c8058;
+  --border-color: rgba(163, 207, 108, 0.16);
+  --border-strong: rgba(163, 207, 108, 0.30);
+  --accent: #95c65c;
+  --accent-2: #6ca142;
+  --accent-soft: rgba(149, 198, 92, 0.20);
+  --on-accent: #131c0b;
+  --wave-color: %2395c65c;
+}
+
+/* 2.2 Sunset Peach */
+[data-theme="sunset"][data-mode="light"] {
+  --bg-base: #fdf2ed;
+  --bg-elevated: rgba(255, 250, 247, 0.82);
+  --bg-card: rgba(255, 255, 255, 0.86);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(249, 115, 22, 0.09);
+  --bg-input: rgba(249, 115, 22, 0.08);
+  --text-main: #331910;
+  --text-muted: #7c5242;
+  --text-soft: #a87f70;
+  --border-color: rgba(249, 115, 22, 0.18);
+  --border-strong: rgba(249, 115, 22, 0.32);
+  --accent: #ea580c;
+  --accent-2: #f43f5e;
+  --accent-soft: rgba(234, 88, 12, 0.14);
+  --on-accent: #ffffff;
+  --wave-color: %23ea580c;
+  --shadow-card: 0 8px 24px rgba(234, 88, 12, 0.09);
+}
+
+[data-theme="sunset"][data-mode="dark"] {
+  --bg-base: #190d0a;
+  --bg-elevated: rgba(39, 20, 16, 0.82);
+  --bg-card: rgba(46, 24, 19, 0.84);
+  --bg-card-hover: rgba(61, 32, 25, 0.92);
+  --bg-subtle: rgba(251, 146, 60, 0.09);
+  --bg-input: rgba(32, 16, 13, 0.85);
+  --text-main: #fff5f0;
+  --text-muted: #c79a8b;
+  --text-soft: #8f6557;
+  --border-color: rgba(251, 146, 60, 0.17);
+  --border-strong: rgba(251, 146, 60, 0.30);
+  --accent: #fb923c;
+  --accent-2: #fb7185;
+  --accent-soft: rgba(251, 146, 60, 0.20);
+  --on-accent: #240d05;
+  --wave-color: %23fb923c;
+}
+
+/* 2.3 Deep Ocean */
+[data-theme="ocean"][data-mode="light"] {
+  --bg-base: #eaf3fa;
+  --bg-elevated: rgba(246, 251, 255, 0.82);
+  --bg-card: rgba(255, 255, 255, 0.84);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(2, 132, 199, 0.09);
+  --bg-input: rgba(2, 132, 199, 0.08);
+  --text-main: #0c2438;
+  --text-muted: #456885;
+  --text-soft: #7898b3;
+  --border-color: rgba(2, 132, 199, 0.18);
+  --border-strong: rgba(2, 132, 199, 0.32);
+  --accent: #0284c7;
+  --accent-2: #06b6d4;
+  --accent-soft: rgba(2, 132, 199, 0.14);
+  --on-accent: #ffffff;
+  --wave-color: %230284c7;
+  --shadow-card: 0 8px 24px rgba(2, 132, 199, 0.10);
+}
+
+[data-theme="ocean"][data-mode="dark"] {
+  --bg-base: #06111d;
+  --bg-elevated: rgba(12, 28, 46, 0.80);
+  --bg-card: rgba(15, 35, 58, 0.82);
+  --bg-card-hover: rgba(21, 48, 79, 0.90);
+  --bg-subtle: rgba(56, 189, 248, 0.09);
+  --bg-input: rgba(10, 24, 40, 0.85);
+  --text-main: #f0f9ff;
+  --text-muted: #8ab4d6;
+  --text-soft: #537da1;
+  --border-color: rgba(56, 189, 248, 0.17);
+  --border-strong: rgba(56, 189, 248, 0.30);
+  --accent: #38bdf8;
+  --accent-2: #22d3ee;
+  --accent-soft: rgba(56, 189, 248, 0.20);
+  --on-accent: #041929;
+  --wave-color: %2338bdf8;
+}
+
+/* ==========================================================================
+   3. PRO TIER (4 Themes — Paired with Animated Canvas Particles)
+   ========================================================================== */
+
+/* 3.1 Sakura Blossom */
+[data-theme="sakura"][data-mode="light"] {
+  --bg-base: #fdf0f5;
+  --bg-elevated: rgba(255, 247, 250, 0.82);
+  --bg-card: rgba(255, 255, 255, 0.86);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(236, 72, 153, 0.09);
+  --bg-input: rgba(236, 72, 153, 0.08);
+  --text-main: #361324;
+  --text-muted: #7d4962;
+  --text-soft: #ab7890;
+  --border-color: rgba(236, 72, 153, 0.20);
+  --border-strong: rgba(236, 72, 153, 0.34);
+  --accent: #db2777;
+  --accent-2: #f472b6;
+  --accent-soft: rgba(219, 39, 119, 0.14);
+  --on-accent: #ffffff;
+  --wave-color: %23db2777;
+  --shadow-card: 0 8px 24px rgba(219, 39, 119, 0.09);
+}
+
+[data-theme="sakura"][data-mode="dark"] {
+  --bg-base: #180a12;
+  --bg-elevated: rgba(38, 16, 29, 0.80);
+  --bg-card: rgba(46, 20, 35, 0.82);
+  --bg-card-hover: rgba(61, 26, 46, 0.90);
+  --bg-subtle: rgba(244, 114, 182, 0.09);
+  --bg-input: rgba(31, 13, 24, 0.85);
+  --text-main: #fdf2f8;
+  --text-muted: #cfa0b8;
+  --text-soft: #96667f;
+  --border-color: rgba(244, 114, 182, 0.18);
+  --border-strong: rgba(244, 114, 182, 0.32);
+  --accent: #f472b6;
+  --accent-2: #fb7185;
+  --accent-soft: rgba(244, 114, 182, 0.20);
+  --on-accent: #260717;
+  --wave-color: %23f472b6;
+}
+
+/* 3.2 Midnight Aurora */
+[data-theme="aurora"][data-mode="light"] {
+  --bg-base: #ebf6f5;
+  --bg-elevated: rgba(247, 253, 252, 0.82);
+  --bg-card: rgba(255, 255, 255, 0.86);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(13, 148, 136, 0.09);
+  --bg-input: rgba(13, 148, 136, 0.08);
+  --text-main: #0c2b29;
+  --text-muted: #456e6b;
+  --text-soft: #789e9b;
+  --border-color: rgba(13, 148, 136, 0.20);
+  --border-strong: rgba(13, 148, 136, 0.34);
+  --accent: #0d9488;
+  --accent-2: #6366f1;
+  --accent-soft: rgba(13, 148, 136, 0.14);
+  --on-accent: #ffffff;
+  --wave-color: %230d9488;
+}
+
+[data-theme="aurora"][data-mode="dark"] {
+  --bg-base: #061314;
+  --bg-elevated: rgba(12, 31, 33, 0.80);
+  --bg-card: rgba(16, 40, 43, 0.82);
+  --bg-card-hover: rgba(22, 54, 58, 0.90);
+  --bg-subtle: rgba(45, 212, 191, 0.09);
+  --bg-input: rgba(10, 26, 28, 0.85);
+  --text-main: #f0fdfa;
+  --text-muted: #8cc4bf;
+  --text-soft: #548a85;
+  --border-color: rgba(45, 212, 191, 0.18);
+  --border-strong: rgba(45, 212, 191, 0.32);
+  --accent: #2dd4bf;
+  --accent-2: #818cf8;
+  --accent-soft: rgba(45, 212, 191, 0.20);
+  --on-accent: #04211f;
+  --wave-color: %232dd4bf;
+}
+
+/* 3.3 Lavender Dream */
+[data-theme="lavender"][data-mode="light"] {
+  --bg-base: #f4f1fc;
+  --bg-elevated: rgba(251, 249, 255, 0.82);
+  --bg-card: rgba(255, 255, 255, 0.86);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(124, 58, 237, 0.09);
+  --bg-input: rgba(124, 58, 237, 0.08);
+  --text-main: #22143b;
+  --text-muted: #5d4b7d;
+  --text-soft: #8d7cad;
+  --border-color: rgba(124, 58, 237, 0.18);
+  --border-strong: rgba(124, 58, 237, 0.32);
+  --accent: #7c3aed;
+  --accent-2: #c084fc;
+  --accent-soft: rgba(124, 58, 237, 0.14);
+  --on-accent: #ffffff;
+  --wave-color: %237c3aed;
+}
+
+[data-theme="lavender"][data-mode="dark"] {
+  --bg-base: #110b1f;
+  --bg-elevated: rgba(27, 18, 48, 0.80);
+  --bg-card: rgba(34, 23, 59, 0.82);
+  --bg-card-hover: rgba(46, 31, 79, 0.90);
+  --bg-subtle: rgba(167, 139, 250, 0.09);
+  --bg-input: rgba(22, 15, 40, 0.85);
+  --text-main: #f5f3ff;
+  --text-muted: #b3a3d6;
+  --text-soft: #79689e;
+  --border-color: rgba(167, 139, 250, 0.18);
+  --border-strong: rgba(167, 139, 250, 0.32);
+  --accent: #a78bfa;
+  --accent-2: #e879f9;
+  --accent-soft: rgba(167, 139, 250, 0.20);
+  --on-accent: #180b30;
+  --wave-color: %23a78bfa;
+}
+
+/* 3.4 Golden Hour */
+[data-theme="golden"][data-mode="light"] {
+  --bg-base: #fbf6ea;
+  --bg-elevated: rgba(255, 252, 245, 0.82);
+  --bg-card: rgba(255, 255, 255, 0.86);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(217, 119, 6, 0.09);
+  --bg-input: rgba(217, 119, 6, 0.08);
+  --text-main: #30220b;
+  --text-muted: #755f38;
+  --text-soft: #a38c63;
+  --border-color: rgba(217, 119, 6, 0.20);
+  --border-strong: rgba(217, 119, 6, 0.34);
+  --accent: #d97706;
+  --accent-2: #f59e0b;
+  --accent-soft: rgba(217, 119, 6, 0.15);
+  --on-accent: #ffffff;
+  --wave-color: %23d97706;
+}
+
+[data-theme="golden"][data-mode="dark"] {
+  --bg-base: #171207;
+  --bg-elevated: rgba(36, 28, 12, 0.80);
+  --bg-card: rgba(45, 35, 15, 0.82);
+  --bg-card-hover: rgba(61, 48, 21, 0.90);
+  --bg-subtle: rgba(251, 191, 36, 0.09);
+  --bg-input: rgba(30, 23, 10, 0.85);
+  --text-main: #fffbeb;
+  --text-muted: #cfc097;
+  --text-soft: #96875e;
+  --border-color: rgba(251, 191, 36, 0.18);
+  --border-strong: rgba(251, 191, 36, 0.32);
+  --accent: #fbbf24;
+  --accent-2: #f97316;
+  --accent-soft: rgba(251, 191, 36, 0.20);
+  --on-accent: #241903;
+  --wave-color: %23fbbf24;
+}
+
+/* ==========================================================================
+   4. PRO MAX TIER (3 Themes — Rotating Conic Border + Tap FX)
+   ========================================================================== */
+
+/* 4.1 Cyber Neon */
+[data-theme="cyber"][data-mode="light"] {
+  --bg-base: #eef4ff;
+  --bg-elevated: rgba(248, 251, 255, 0.86);
+  --bg-card: rgba(255, 255, 255, 0.92);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(37, 99, 235, 0.09);
+  --bg-input: rgba(37, 99, 235, 0.08);
+  --text-main: #0f172a;
+  --text-muted: #475569;
+  --text-soft: #64748b;
+  --border-color: rgba(37, 99, 235, 0.22);
+  --border-strong: rgba(37, 99, 235, 0.38);
+  --accent: #2563eb;
+  --accent-2: #06b6d4;
+  --accent-soft: rgba(37, 99, 235, 0.14);
+  --on-accent: #ffffff;
+  --wave-color: %232563eb;
+}
+
+[data-theme="cyber"][data-mode="dark"] {
+  --bg-base: #060913;
+  --bg-elevated: rgba(13, 19, 36, 0.86);
+  --bg-card: rgba(16, 24, 46, 0.90);
+  --bg-card-hover: rgba(23, 34, 64, 0.95);
+  --bg-subtle: rgba(34, 211, 238, 0.09);
+  --bg-input: rgba(11, 16, 31, 0.88);
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
+  --text-soft: #64748b;
+  --border-color: rgba(34, 211, 238, 0.22);
+  --border-strong: rgba(34, 211, 238, 0.38);
+  --accent: #22d3ee;
+  --accent-2: #a855f7;
+  --accent-soft: rgba(34, 211, 238, 0.20);
+  --on-accent: #041921;
+  --wave-color: %2322d3ee;
+}
+
+/* 4.2 Obsidian Gold */
+[data-theme="obsidian"][data-mode="light"] {
+  --bg-base: #f7f4ee;
+  --bg-elevated: rgba(253, 251, 247, 0.86);
+  --bg-card: rgba(255, 255, 255, 0.92);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(180, 130, 40, 0.10);
+  --bg-input: rgba(180, 130, 40, 0.08);
+  --text-main: #1f1a12;
+  --text-muted: #665a47;
+  --text-soft: #968974;
+  --border-color: rgba(180, 130, 40, 0.24);
+  --border-strong: rgba(180, 130, 40, 0.40);
+  --accent: #b48228;
+  --accent-2: #d97706;
+  --accent-soft: rgba(180, 130, 40, 0.15);
+  --on-accent: #ffffff;
+  --wave-color: %23b48228;
+}
+
+[data-theme="obsidian"][data-mode="dark"] {
+  --bg-base: #0a0908;
+  --bg-elevated: rgba(22, 20, 17, 0.88);
+  --bg-card: rgba(28, 25, 21, 0.92);
+  --bg-card-hover: rgba(38, 34, 28, 0.96);
+  --bg-subtle: rgba(234, 179, 8, 0.10);
+  --bg-input: rgba(18, 16, 14, 0.88);
+  --text-main: #faf6ee;
+  --text-muted: #bfb49f;
+  --text-soft: #857b68;
+  --border-color: rgba(234, 179, 8, 0.24);
+  --border-strong: rgba(234, 179, 8, 0.42);
+  --accent: #eab308;
+  --accent-2: #f59e0b;
+  --accent-soft: rgba(234, 179, 8, 0.20);
+  --on-accent: #1c1503;
+  --wave-color: %23eab308;
+}
+
+/* 4.3 Prism Vision */
+[data-theme="prism"][data-mode="light"] {
+  --bg-base: #f3f2fa;
+  --bg-elevated: rgba(250, 249, 255, 0.86);
+  --bg-card: rgba(255, 255, 255, 0.92);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(99, 102, 241, 0.09);
+  --bg-input: rgba(99, 102, 241, 0.08);
+  --text-main: #18162b;
+  --text-muted: #555175;
+  --text-soft: #8581a6;
+  --border-color: rgba(99, 102, 241, 0.22);
+  --border-strong: rgba(99, 102, 241, 0.38);
+  --accent: #6366f1;
+  --accent-2: #ec4899;
+  --accent-soft: rgba(99, 102, 241, 0.14);
+  --on-accent: #ffffff;
+  --wave-color: %236366f1;
+}
+
+[data-theme="prism"][data-mode="dark"] {
+  --bg-base: #0b0a14;
+  --bg-elevated: rgba(21, 19, 36, 0.88);
+  --bg-card: rgba(26, 24, 46, 0.92);
+  --bg-card-hover: rgba(35, 32, 61, 0.96);
+  --bg-subtle: rgba(129, 140, 248, 0.10);
+  --bg-input: rgba(17, 15, 30, 0.88);
+  --text-main: #f5f5ff;
+  --text-muted: #a6a3cc;
+  --text-soft: #706d96;
+  --border-color: rgba(129, 140, 248, 0.22);
+  --border-strong: rgba(129, 140, 248, 0.40);
+  --accent: #818cf8;
+  --accent-2: #f472b6;
+  --accent-soft: rgba(129, 140, 248, 0.22);
+  --on-accent: #0f0d24;
+  --wave-color: %23818cf8;
+}
+
+/* ==========================================================================
+   5. PLUS! TIER — FESTIVAL EDITIONS (4 Themes)
+   ========================================================================== */
+
+/* 5.1 Christmas Frost */
+[data-theme="christmas"][data-mode="light"] {
+  --bg-base: #f2f7f4;
+  --bg-elevated: rgba(250, 253, 251, 0.86);
+  --bg-card: rgba(255, 255, 255, 0.92);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(220, 38, 38, 0.08);
+  --bg-input: rgba(22, 163, 74, 0.08);
+  --text-main: #14261c;
+  --text-muted: #4a6657;
+  --text-soft: #7a9687;
+  --border-color: rgba(22, 163, 74, 0.22);
+  --border-strong: rgba(220, 38, 38, 0.34);
+  --accent: #dc2626;
+  --accent-2: #16a34a;
+  --accent-soft: rgba(220, 38, 38, 0.14);
+  --on-accent: #ffffff;
+  --wave-color: %23dc2626;
+}
+
+[data-theme="christmas"][data-mode="dark"] {
+  --bg-base: #09140e;
+  --bg-elevated: rgba(17, 36, 26, 0.88);
+  --bg-card: rgba(21, 44, 32, 0.92);
+  --bg-card-hover: rgba(29, 59, 43, 0.96);
+  --bg-subtle: rgba(248, 113, 113, 0.10);
+  --bg-input: rgba(14, 30, 22, 0.88);
+  --text-main: #f2fbf5;
+  --text-muted: #98bda7;
+  --text-soft: #618771;
+  --border-color: rgba(74, 222, 128, 0.20);
+  --border-strong: rgba(248, 113, 113, 0.36);
+  --accent: #ef4444;
+  --accent-2: #22c55e;
+  --accent-soft: rgba(239, 68, 68, 0.22);
+  --on-accent: #ffffff;
+  --wave-color: %23ef4444;
+}
+
+/* 5.2 Halloween Night */
+[data-theme="halloween"][data-mode="light"] {
+  --bg-base: #faf2eb;
+  --bg-elevated: rgba(254, 250, 246, 0.86);
+  --bg-card: rgba(255, 255, 255, 0.92);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(234, 88, 12, 0.09);
+  --bg-input: rgba(126, 34, 206, 0.08);
+  --text-main: #261429;
+  --text-muted: #6b4e70;
+  --text-soft: #997b9e;
+  --border-color: rgba(234, 88, 12, 0.22);
+  --border-strong: rgba(126, 34, 206, 0.34);
+  --accent: #ea580c;
+  --accent-2: #7e22ce;
+  --accent-soft: rgba(234, 88, 12, 0.15);
+  --on-accent: #ffffff;
+  --wave-color: %23ea580c;
+}
+
+[data-theme="halloween"][data-mode="dark"] {
+  --bg-base: #110917;
+  --bg-elevated: rgba(28, 16, 38, 0.88);
+  --bg-card: rgba(35, 20, 48, 0.92);
+  --bg-card-hover: rgba(47, 27, 64, 0.96);
+  --bg-subtle: rgba(249, 115, 22, 0.11);
+  --bg-input: rgba(22, 12, 31, 0.88);
+  --text-main: #fcf5ff;
+  --text-muted: #bfa3cc;
+  --text-soft: #856994;
+  --border-color: rgba(249, 115, 22, 0.24);
+  --border-strong: rgba(192, 132, 252, 0.38);
+  --accent: #f97316;
+  --accent-2: #a855f7;
+  --accent-soft: rgba(249, 115, 22, 0.22);
+  --on-accent: #1f0a02;
+  --wave-color: %23f97316;
+}
+
+/* 5.3 Lunar Gold */
+[data-theme="lunar"][data-mode="light"] {
+  --bg-base: #fdf1f0;
+  --bg-elevated: rgba(255, 249, 248, 0.86);
+  --bg-card: rgba(255, 255, 255, 0.92);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(185, 28, 28, 0.09);
+  --bg-input: rgba(217, 119, 6, 0.08);
+  --text-main: #301111;
+  --text-muted: #784747;
+  --text-soft: #a67474;
+  --border-color: rgba(185, 28, 28, 0.22);
+  --border-strong: rgba(217, 119, 6, 0.38);
+  --accent: #b91c1c;
+  --accent-2: #d97706;
+  --accent-soft: rgba(185, 28, 28, 0.14);
+  --on-accent: #ffffff;
+  --wave-color: %23b91c1c;
+}
+
+[data-theme="lunar"][data-mode="dark"] {
+  --bg-base: #170808;
+  --bg-elevated: rgba(38, 14, 14, 0.88);
+  --bg-card: rgba(48, 18, 18, 0.92);
+  --bg-card-hover: rgba(64, 24, 24, 0.96);
+  --bg-subtle: rgba(251, 191, 36, 0.11);
+  --bg-input: rgba(31, 11, 11, 0.88);
+  --text-main: #fff5f5;
+  --text-muted: #cfa0a0;
+  --text-soft: #966666;
+  --border-color: rgba(248, 113, 113, 0.22);
+  --border-strong: rgba(251, 191, 36, 0.40);
+  --accent: #ef4444;
+  --accent-2: #fbbf24;
+  --accent-soft: rgba(239, 68, 68, 0.22);
+  --on-accent: #ffffff;
+  --wave-color: %23ef4444;
+}
+
+/* 5.4 Songkran Splash */
+[data-theme="songkran"][data-mode="light"] {
+  --bg-base: #ebf8fc;
+  --bg-elevated: rgba(246, 253, 255, 0.86);
+  --bg-card: rgba(255, 255, 255, 0.92);
+  --bg-card-hover: #ffffff;
+  --bg-subtle: rgba(6, 182, 212, 0.09);
+  --bg-input: rgba(59, 130, 246, 0.08);
+  --text-main: #0b2936;
+  --text-muted: #426d80;
+  --text-soft: #759dad;
+  --border-color: rgba(6, 182, 212, 0.22);
+  --border-strong: rgba(59, 130, 246, 0.36);
+  --accent: #0891b2;
+  --accent-2: #2563eb;
+  --accent-soft: rgba(8, 145, 178, 0.14);
+  --on-accent: #ffffff;
+  --wave-color: %230891b2;
+}
+
+[data-theme="songkran"][data-mode="dark"] {
+  --bg-base: #06141a;
+  --bg-elevated: rgba(12, 33, 43, 0.88);
+  --bg-card: rgba(15, 42, 54, 0.92);
+  --bg-card-hover: rgba(21, 56, 71, 0.96);
+  --bg-subtle: rgba(34, 211, 238, 0.10);
+  --bg-input: rgba(10, 27, 36, 0.88);
+  --text-main: #ecfeff;
+  --text-muted: #8ec4d6;
+  --text-soft: #568a9c;
+  --border-color: rgba(34, 211, 238, 0.22);
+  --border-strong: rgba(96, 165, 250, 0.38);
+  --accent: #22d3ee;
+  --accent-2: #60a5fa;
+  --accent-soft: rgba(34, 211, 238, 0.20);
+  --on-accent: #041d24;
+  --wave-color: %2322d3ee;
+}
