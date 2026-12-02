@@ -1,4 +1,4 @@
-// js/firebase.js — Firebase Realtime Database Adapter + Backward-Compatible House Data Mapping
+// js/firebase.js — Connected Directly to Existing house-trak-su Realtime Database
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getDatabase,
@@ -9,7 +9,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 // ==========================================================================
-// 1. CONFIGURATION KEYS (ใส่ค่าของบ้านพักให้ครบ)
+// 1. CONFIGURATION KEYS (ใส่ค่า firebaseConfig และเบอร์พร้อมเพย์ของหมอ)
 // ==========================================================================
 export const firebaseConfig = {
   apiKey: "YOUR_API_KEY",
@@ -22,16 +22,16 @@ export const firebaseConfig = {
 };
 
 export const IMGBB_API_KEY = "bd7dc05ae26eb1197566f5afe786bff8";
-export const HOUSE_PROMPTPAY_ID = "0927472328";
+export const HOUSE_PROMPTPAY_ID = "08XXXXXXXX";
 
 // ==========================================================================
-// 2. MEMBERS & DEFAULT DATA
+// 2. MEMBERS (ใช้รหัส ID จริงจาก Realtime Database เดิม)
 // ==========================================================================
 export const MEMBERS = [
-  { id: "chocker", name: "ช็อกเกอร์", emoji: "⚡" },
-  { id: "fah", name: "น้องฟ้าคนงาม", emoji: "✨" },
-  { id: "praewa", name: "แพรวา", emoji: "🐨" },
-  { id: "ger", name: "เกอร์", emoji: "🔋" }
+  { id: "-P1n7pq3YeCWElLjTqjD", name: "เกอร์", emoji: "🔋" },
+  { id: "m_1791570212044", name: "น้องฟ้าคนงาม", emoji: "⚡️" },
+  { id: "-P1n7sf5duaF-f3soyf9", name: "แพรวา", emoji: "🐨" },
+  { id: "-P1n7twLsaJuvdVirlwh", name: "แพรว", emoji: "💜" }
 ];
 
 export const DEFAULT_ROUTINES = [
@@ -40,7 +40,7 @@ export const DEFAULT_ROUTINES = [
     title: "เอาขยะออกไปทิ้ง",
     icon: "🗑️",
     dayOfWeek: 2,
-    queue: ["praewa", "ger", "chocker", "fah"],
+    queue: ["-P1n7sf5duaF-f3soyf9", "-P1n7pq3YeCWElLjTqjD", "-P1n7twLsaJuvdVirlwh", "m_1791570212044"],
     currentIndex: 0,
     doneThisWeek: false
   },
@@ -49,29 +49,36 @@ export const DEFAULT_ROUTINES = [
     title: "เช็กน้ำดื่มส่วนกลาง",
     icon: "💧",
     dayOfWeek: 5,
-    queue: ["chocker", "fah", "praewa", "ger"],
+    queue: ["-P1n7pq3YeCWElLjTqjD", "m_1791570212044", "-P1n7sf5duaF-f3soyf9", "-P1n7twLsaJuvdVirlwh"],
     currentIndex: 0,
     doneThisWeek: false
   }
 ];
 
+function findMemberIdByName(rawName = "") {
+  const txt = String(rawName);
+  if (txt.includes("ฟ้า")) return "m_1791570212044";
+  if (txt.includes("แพรวา")) return "-P1n7sf5duaF-f3soyf9";
+  if (txt.includes("แพรว")) return "-P1n7twLsaJuvdVirlwh";
+  if (txt.includes("เกอร์") || txt.includes("วัชรพงษ์")) return "-P1n7pq3YeCWElLjTqjD";
+  return MEMBERS[0].id;
+}
+
 export function createDefaultMonthData(monthKey) {
+  const memberBills = {};
+  const fuelParticipants = {};
+  MEMBERS.forEach((m) => {
+    memberBills[m.id] = { rent: false, water: false, electric: false, internet: false };
+    fuelParticipants[m.id] = true;
+  });
+
   return {
     monthKey,
     bills: { rent: 0, water: 0, electric: 0, internet: 0 },
-    memberBills: {
-      chocker: { rent: false, water: false, electric: false, internet: false },
-      fah: { rent: false, water: false, electric: false, internet: false },
-      praewa: { rent: false, water: false, electric: false, internet: false },
-      ger: { rent: false, water: false, electric: false, internet: false }
-    },
-    weeklyTargetPerPerson: 150,
+    memberBills,
+    weeklyTargetPerPerson: 100,
     weeklyFund: { w1: {}, w2: {}, w3: {}, w4: {} },
-    fuel: {
-      totalCost: 0,
-      participants: { chocker: true, fah: true, praewa: true, ger: true },
-      isFilled: false
-    },
+    fuel: { totalCost: 0, participants: fuelParticipants, isFilled: false },
     advances: [],
     settlements: [],
     slipHashes: []
@@ -79,84 +86,128 @@ export function createDefaultMonthData(monthKey) {
 }
 
 export function createDefaultGlobalData() {
-  return {
-    routines: DEFAULT_ROUTINES,
-    stats: {
-      chocker: { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 },
-      fah: { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 },
-      praewa: { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 },
-      ger: { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 }
-    }
-  };
+  const stats = {};
+  MEMBERS.forEach((m) => {
+    stats[m.id] = { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 };
+  });
+  return { routines: DEFAULT_ROUTINES, stats };
 }
 
 // ==========================================================================
-// 3. INITIALIZE REALTIME DATABASE & NORMALIZE DATA
+// 3. INITIALIZE REALTIME DATABASE & MAP LEGACY DATA
 // ==========================================================================
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
 
-function normalizeMonthPayload(monthKey, raw) {
+function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
   const base = createDefaultMonthData(monthKey);
-  if (!raw || typeof raw !== "object") return base;
+  const items = legacyBill?.items || {};
 
-  const src = raw.months?.[monthKey] || raw[monthKey] || raw;
-  const legacyBills = src.bills || {};
+  // 1) ยอดบิล 4 หมวด (รองรับทั้ง items.c_* และฟิลด์หลัก)
+  const bills = {
+    rent: Number(newNode?.bills?.rent ?? items.c_rent ?? legacyBill?.rent ?? 0) || 0,
+    water: Number(newNode?.bills?.water ?? items.c_water ?? legacyBill?.water ?? 0) || 0,
+    electric: Number(newNode?.bills?.electric ?? items.c_electric ?? legacyBill?.electricDirect ?? 0) || 0,
+    internet: Number(newNode?.bills?.internet ?? items.c_other ?? legacyBill?.other ?? 0) || 0
+  };
+
+  // 2) สถานะการจ่ายบิลรายบุคคลจาก payments
+  const memberBills = structuredClone(base.memberBills);
+  const legacyPayments = legacyBill?.payments || {};
+  MEMBERS.forEach((m) => {
+    const p = legacyPayments[m.id];
+    if (p) {
+      const cats = p.paidCategories || {};
+      const paidAmt = Number(p.paidAmount) || 0;
+      memberBills[m.id] = {
+        rent: Boolean(cats.c_rent || p.paid || (bills.rent > 0 && paidAmt >= bills.rent / MEMBERS.length)),
+        water: Boolean(cats.c_water || p.paid),
+        electric: Boolean(cats.c_electric || p.paid),
+        internet: Boolean(cats.c_other || p.paid)
+      };
+    }
+    if (newNode?.memberBills?.[m.id]) {
+      memberBills[m.id] = { ...memberBills[m.id], ...newNode.memberBills[m.id] };
+    }
+  });
+
+  // 3) กองกลางรายสัปดาห์ (แปลงจาก fundDeposits ที่ไม่ใช่ settle)
+  const weeklyFund = structuredClone(base.weeklyFund);
+  const depositCountByMember = {};
+  Object.values(legacyBill?.fundDeposits || {}).forEach((dep) => {
+    if (!dep || dep.purpose === "settle" || Number(dep.amount) <= 0) return;
+    const mid = dep.memberId;
+    if (!mid) return;
+    depositCountByMember[mid] = (depositCountByMember[mid] || 0) + 1;
+  });
+  Object.entries(depositCountByMember).forEach(([mid, count]) => {
+    for (let i = 1; i <= Math.min(4, count); i++) {
+      weeklyFund[`w${i}`][mid] = true;
+    }
+  });
+  if (newNode?.weeklyFund) {
+    ["w1", "w2", "w3", "w4"].forEach((wk) => {
+      weeklyFund[wk] = { ...weeklyFund[wk], ...(newNode.weeklyFund[wk] || {}) };
+    });
+  }
+
+  // 4) รายการสำรองจ่ายจาก fundExpenses
+  const legacyAdvances = Object.entries(legacyBill?.fundExpenses || {}).map(([id, exp]) => ({
+    id,
+    payerId: findMemberIdByName(exp.buyer),
+    title: exp.name || "รายการกองกลาง",
+    amount: Number(exp.amount) || 0,
+    date: exp.date || "",
+    slipUrl: exp.url || "",
+    splitWith: MEMBERS.map((m) => m.id)
+  }));
+  const advances = Array.isArray(newNode?.advances) && newNode.advances.length > 0
+    ? newNode.advances
+    : legacyAdvances;
+
+  // 5) รายการโอนคืนจาก fundReimbursements
+  const legacySettlements = Object.entries(legacyBill?.fundReimbursements || {}).map(([id, r]) => ({
+    id,
+    fromId: findMemberIdByName(r.fromMember || ""),
+    toId: findMemberIdByName(r.toMember || ""),
+    amount: Number(r.amount) || 0,
+    date: r.date || ""
+  }));
+  const settlements = Array.isArray(newNode?.settlements) && newNode.settlements.length > 0
+    ? newNode.settlements
+    : legacySettlements;
+
+  // 6) ค่าน้ำมันจาก fuelBills (ดึงบิลล่าสุดของเดือนนั้น)
+  let fuel = structuredClone(base.fuel);
+  const fuelList = Object.values(legacyBill?.fuelBills || {});
+  if (fuelList.length > 0) {
+    const latestFuel = fuelList[fuelList.length - 1];
+    const partMap = {};
+    MEMBERS.forEach((m) => {
+      partMap[m.id] = Array.isArray(latestFuel.participants)
+        ? latestFuel.participants.includes(m.id)
+        : true;
+    });
+    fuel = {
+      totalCost: Number(latestFuel.totalAmount) || 0,
+      participants: partMap,
+      isFilled: Boolean(latestFuel.completed)
+    };
+  }
+  if (newNode?.fuel) {
+    fuel = { ...fuel, ...newNode.fuel };
+  }
 
   return {
     ...base,
-    ...src,
-    bills: {
-      rent: Number(legacyBills.rent ?? legacyBills.room ?? base.bills.rent) || 0,
-      water: Number(legacyBills.water ?? base.bills.water) || 0,
-      electric: Number(legacyBills.electric ?? legacyBills.elec ?? legacyBills.power ?? base.bills.electric) || 0,
-      internet: Number(legacyBills.internet ?? legacyBills.wifi ?? legacyBills.net ?? base.bills.internet) || 0
-    },
-    memberBills: {
-      ...base.memberBills,
-      ...(src.memberBills || {})
-    },
-    weeklyTargetPerPerson: Number(src.weeklyTargetPerPerson ?? src.weeklyRate ?? base.weeklyTargetPerPerson) || 150,
-    weeklyFund: {
-      ...base.weeklyFund,
-      ...(src.weeklyFund || src.fund || {})
-    },
-    fuel: {
-      ...base.fuel,
-      ...(src.fuel || src.gas || {})
-    },
-    advances: Array.isArray(src.advances) ? src.advances : [],
-    settlements: Array.isArray(src.settlements) ? src.settlements : [],
-    slipHashes: Array.isArray(src.slipHashes) ? src.slipHashes : []
-  };
-}
-
-function normalizeGlobalPayload(raw) {
-  const base = createDefaultGlobalData();
-  if (!raw || typeof raw !== "object") return base;
-
-  const rawRoutines = Array.isArray(raw.routines)
-    ? raw.routines
-    : Array.isArray(raw.settings?.routines)
-    ? raw.settings.routines
-    : base.routines;
-
-  const normalizedRoutines = rawRoutines.map((r, i) => ({
-    id: r.id || `r_${i + 1}`,
-    title: r.title || r.name || "เวรประจำบ้าน",
-    icon: r.icon || "📌",
-    dayOfWeek: Number.isInteger(r.dayOfWeek) ? r.dayOfWeek : 0,
-    queue: Array.isArray(r.queue) && r.queue.length > 0 ? r.queue : MEMBERS.map((m) => m.id),
-    currentIndex: Number(r.currentIndex) || 0,
-    doneThisWeek: Boolean(r.doneThisWeek ?? r.done)
-  }));
-
-  return {
-    routines: normalizedRoutines,
-    stats: {
-      ...base.stats,
-      ...(raw.stats || {})
-    }
+    bills,
+    memberBills,
+    weeklyTargetPerPerson: Number(newNode?.weeklyTargetPerPerson) || 100,
+    weeklyFund,
+    fuel,
+    advances,
+    settlements,
+    slipHashes: Array.isArray(newNode?.slipHashes) ? newNode.slipHashes : []
   };
 }
 
@@ -164,76 +215,53 @@ function normalizeGlobalPayload(raw) {
 // 4. REALTIME SUBSCRIPTIONS & UPDATES
 // ==========================================================================
 export async function subscribeMonthData(monthKey, onChange) {
-  const monthRef = ref(db, `house_months/${monthKey}`);
-  const rootRef = ref(db, "/");
+  const legacyRef = ref(db, `bills/${monthKey}`);
+  const newRef = ref(db, `house_months/${monthKey}`);
 
-  let latestMonthNode = null;
-  let latestRootNode = null;
+  let latestLegacy = {};
+  let latestNew = {};
 
-  const emitCombined = () => {
-    const mergedSource = latestMonthNode || latestRootNode || {};
-    onChange(normalizeMonthPayload(monthKey, mergedSource));
+  const emit = () => {
+    onChange(mapLegacyMonthData(monthKey, latestLegacy, latestNew));
   };
 
-  const unsubMonth = onValue(monthRef, (snap) => {
-    latestMonthNode = snap.exists() ? snap.val() : null;
-    emitCombined();
+  const unsubLegacy = onValue(legacyRef, (snap) => {
+    latestLegacy = snap.exists() ? snap.val() : {};
+    emit();
   });
 
-  const unsubRoot = onValue(rootRef, (snap) => {
-    latestRootNode = snap.exists() ? snap.val() : null;
-    if (!latestMonthNode) emitCombined();
+  const unsubNew = onValue(newRef, (snap) => {
+    latestNew = snap.exists() ? snap.val() : {};
+    emit();
   });
 
   return () => {
-    unsubMonth();
-    unsubRoot();
+    unsubLegacy();
+    unsubNew();
   };
 }
 
 export async function subscribeHouseGlobal(onChange) {
   const settingsRef = ref(db, "house_settings");
-  const rootRef = ref(db, "/");
-
-  let latestSettings = null;
-  let latestRoot = null;
-
-  const emitCombined = () => {
-    const source = {
-      ...(latestRoot || {}),
-      ...(latestSettings || {}),
-      routines: latestSettings?.routines || latestRoot?.routines || DEFAULT_ROUTINES
-    };
-    onChange(normalizeGlobalPayload(source));
-  };
-
-  const unsubSettings = onValue(settingsRef, (snap) => {
-    latestSettings = snap.exists() ? snap.val() : null;
-    emitCombined();
+  const unsub = onValue(settingsRef, (snap) => {
+    const raw = snap.exists() ? snap.val() : {};
+    const base = createDefaultGlobalData();
+    onChange({
+      routines: Array.isArray(raw.routines) && raw.routines.length > 0 ? raw.routines : base.routines,
+      stats: { ...base.stats, ...(raw.stats || {}) }
+    });
   });
-
-  const unsubRoot = onValue(rootRef, (snap) => {
-    latestRoot = snap.exists() ? snap.val() : null;
-    emitCombined();
-  });
-
-  return () => {
-    unsubSettings();
-    unsubRoot();
-  };
+  return () => unsub();
 }
 
 export async function updateMonthField(monthKey, partialData) {
-  const targetRef = ref(db, `house_months/${monthKey}`);
-  await update(targetRef, partialData);
+  await update(ref(db, `house_months/${monthKey}`), partialData);
 }
 
 export async function updateGlobalField(partialData) {
-  const targetRef = ref(db, "house_settings");
-  await update(targetRef, partialData);
+  await update(ref(db, "house_settings"), partialData);
 }
 
 export async function seedMonthIfEmpty(monthKey) {
-  const targetRef = ref(db, `house_months/${monthKey}`);
-  await set(targetRef, createDefaultMonthData(monthKey));
+  await set(ref(db, `house_months/${monthKey}`), createDefaultMonthData(monthKey));
 }
