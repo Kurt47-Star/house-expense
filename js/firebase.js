@@ -22,7 +22,7 @@ export const firebaseConfig = {
 };
 
 export const IMGBB_API_KEY = "bd7dc05ae26eb1197566f5afe786bff8";
-export const HOUSE_PROMPTPAY_ID = "08XXXXXXXX";
+export const HOUSE_PROMPTPAY_ID = "0927472328";
 
 // ==========================================================================
 // 2. MEMBERS & DEFAULT DATA
@@ -39,7 +39,7 @@ export const DEFAULT_ROUTINES = [
     id: "r_trash",
     title: "เอาขยะออกไปทิ้ง",
     icon: "🗑️",
-    dayOfWeek: 2, // อังคาร
+    dayOfWeek: 2,
     queue: ["praewa", "ger", "chocker", "fah"],
     currentIndex: 0,
     doneThisWeek: false
@@ -48,7 +48,7 @@ export const DEFAULT_ROUTINES = [
     id: "r_water",
     title: "เช็กน้ำดื่มส่วนกลาง",
     icon: "💧",
-    dayOfWeek: 5, // ศุกร์
+    dayOfWeek: 5,
     queue: ["chocker", "fah", "praewa", "ger"],
     currentIndex: 0,
     doneThisWeek: false
@@ -58,12 +58,7 @@ export const DEFAULT_ROUTINES = [
 export function createDefaultMonthData(monthKey) {
   return {
     monthKey,
-    bills: {
-      rent: 0,
-      water: 0,
-      electric: 0,
-      internet: 0
-    },
+    bills: { rent: 0, water: 0, electric: 0, internet: 0 },
     memberBills: {
       chocker: { rent: false, water: false, electric: false, internet: false },
       fah: { rent: false, water: false, electric: false, internet: false },
@@ -71,20 +66,10 @@ export function createDefaultMonthData(monthKey) {
       ger: { rent: false, water: false, electric: false, internet: false }
     },
     weeklyTargetPerPerson: 150,
-    weeklyFund: {
-      w1: {},
-      w2: {},
-      w3: {},
-      w4: {}
-    },
+    weeklyFund: { w1: {}, w2: {}, w3: {}, w4: {} },
     fuel: {
       totalCost: 0,
-      participants: {
-        chocker: true,
-        fah: true,
-        praewa: true,
-        ger: true
-      },
+      participants: { chocker: true, fah: true, praewa: true, ger: true },
       isFilled: false
     },
     advances: [],
@@ -106,12 +91,11 @@ export function createDefaultGlobalData() {
 }
 
 // ==========================================================================
-// 3. INITIALIZE REALTIME DATABASE & LEGACY DATA NORMALIZER
+// 3. INITIALIZE REALTIME DATABASE & NORMALIZE DATA
 // ==========================================================================
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
 
-// แปลงข้อมูลจากโครงสร้างเดิม (ทั้งแบบใหม่และแบบเก่าใน Realtime Database) ให้เข้ากันได้อัตโนมัติ
 function normalizeMonthPayload(monthKey, raw) {
   const base = createDefaultMonthData(monthKey);
   if (!raw || typeof raw !== "object") return base;
