@@ -14,7 +14,7 @@ import {
 export const firebaseConfig = {
   apiKey: "YOUR_API_KEY",
   authDomain: "YOUR_AUTH_DOMAIN",
-  databaseURL: "https://house-trak-su-default-rtdb.asia-southeast1.firebasedatabase.app",
+  databaseURL: "https://house-trak-su-default-rtdb.asia-southeast1.firebasedatabase.app/",
   projectId: "YOUR_PROJECT_ID",
   storageBucket: "YOUR_STORAGE_BUCKET",
   messagingSenderId: "YOUR_MESSAGING_SENDER_ID",
