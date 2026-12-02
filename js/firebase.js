@@ -13,13 +13,16 @@ import {
 // 1. ใส่ค่า Firebase Config ของโปรเจกต์หมอตรงนี้
 // (คัดลอกจาก Firebase Console -> Project Settings)
 // ==========================================
+// For Firebase JS SDK v7.20.0 and later, measurementId is optional
 const firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT_ID.appspot.com",
-  messagingSenderId: "YOUR_SENDER_ID",
-  appId: "YOUR_APP_ID"
+  apiKey: "AIzaSyDlnYdFNfQGkKZ71EaQn2RDI_SRqEHsxpg",
+  authDomain: "house-trak-su.firebaseapp.com",
+  databaseURL: "https://house-trak-su-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "house-trak-su",
+  storageBucket: "house-trak-su.firebasestorage.app",
+  messagingSenderId: "88981883976",
+  appId: "1:88981883976:web:8a0d34417768fcc014dc7d",
+  measurementId: "G-Q4ERD2YLNG"
 };
 
 // ใส่ ImgBB API Key สำหรับอัปโหลดสลิป (สมัครฟรีที่ api.imgbb.com)
