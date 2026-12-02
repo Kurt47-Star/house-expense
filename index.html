@@ -410,7 +410,7 @@
         </div>
         <div id="catDefaultAmountContainer">
           <label class="block text-xs text-slate-400 mb-1">ยอดเงินคงที่ประจำเดือน (บาท)</label>
-          <input type="number" id="catDefaultAmountInput" placeholder="เช่น 800" class="w-full bg-slate-950 rounded-xl p-3 text-sm text-slate-200 border border-slate-700 outline-none focus:border-emerald-500">
+          <input type="number" step="any" id="catDefaultAmountInput" placeholder="เช่น 642" class="w-full bg-slate-950 rounded-xl p-3 text-sm text-slate-200 border border-slate-700 outline-none focus:border-emerald-500">
           <span class="text-[10px] text-slate-500 mt-0.5 block">*จะใส่เป็นยอดเริ่มต้นให้อัตโนมัติในทุกเดือน</span>
         </div>
         <div>
@@ -418,6 +418,13 @@
           <input type="number" min="1" max="31" id="catDueDayInput" placeholder="เช่น 28 (ปล่อยว่างถ้าไม่ต้องการแจ้งเตือน)" class="w-full bg-slate-950 rounded-xl p-3 text-sm text-amber-300 font-bold border border-amber-500/40 outline-none focus:border-amber-400">
           <span class="text-[10px] text-slate-500 mt-0.5 block">*ระบบจะขึ้นแจ้งเตือนบนหน้าแรกเมื่อใกล้ถึงวันชำระ</span>
         </div>
+        <label class="flex items-start gap-2.5 p-3 bg-slate-950/90 rounded-2xl border border-cyan-500/30 cursor-pointer hover:border-cyan-400/60 transition">
+          <input type="checkbox" id="catAllowRolloverCb" class="w-4 h-4 mt-0.5 accent-cyan-500 rounded cursor-pointer">
+          <div>
+            <div class="text-xs font-bold text-cyan-300">🔄 ทบยอดค้างชำระไปเดือนถัดไปอัตโนมัติ</div>
+            <div class="text-[10px] text-slate-400">ถ้าเดือนก่อนยังไม่ติ๊กว่าจ่าย ระบบจะดึงยอดมาบวกทบให้ในเดือนนี้ (เหมาะสำหรับค่าเน็ต/Wi-Fi)</div>
+          </div>
+        </label>
       </div>
       <div class="flex gap-2 mt-5">
         <button onclick="closeBillCatModal()" class="flex-1 bg-slate-800 hover:bg-slate-700 py-2.5 rounded-xl text-xs font-medium text-slate-300">ยกเลิก</button>
@@ -920,7 +927,7 @@
         <div class="flex justify-between items-center border-b border-slate-800 pb-2">
           <div>
             <h2 class="text-base font-bold text-slate-200">⚙️ ตั้งค่ารายการค่าใช้จ่ายประจำบ้าน & วันครบกำหนดชำระ</h2>
-            <p class="text-xs text-slate-400 mt-0.5">เพิ่มรายการบิล กำหนดยอดคงที่ และตั้งวันแจ้งเตือนชำระของทุกเดือน</p>
+            <p class="text-xs text-slate-400 mt-0.5">เพิ่มรายการบิล กำหนดยอดคงที่ วันแจ้งเตือน และเปิดทบยอดค้างชำระ</p>
           </div>
           <button onclick="openBillCatModal('new')" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition">
             + เพิ่มรายการบิลใหม่
@@ -1012,10 +1019,10 @@
     let currentMonth = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
     
     const defaultCategoriesPreset = {
-      'c_rent': { id: 'c_rent', name: 'ค่าเช่าบ้าน', isFixed: true, defaultAmount: 12000, dueDay: 5, color: '#6366f1', order: 1 },
-      'c_water': { id: 'c_water', name: 'ค่าน้ำประปา', isFixed: false, defaultAmount: 0, dueDay: null, color: '#06b6d4', order: 2 },
-      'c_electric': { id: 'c_electric', name: 'ค่าไฟฟ้า', isFixed: false, defaultAmount: 0, dueDay: null, color: '#f59e0b', order: 3 },
-      'c_other': { id: 'c_other', name: 'ค่า Wi-Fi / เน็ตบ้าน', isFixed: true, defaultAmount: 0, dueDay: 28, color: '#10b981', order: 4 }
+      'c_rent': { id: 'c_rent', name: 'ค่าเช่าบ้าน', isFixed: true, defaultAmount: 12000, dueDay: 5, allowRollover: false, color: '#6366f1', order: 1 },
+      'c_water': { id: 'c_water', name: 'ค่าน้ำประปา', isFixed: false, defaultAmount: 0, dueDay: null, allowRollover: false, color: '#06b6d4', order: 2 },
+      'c_electric': { id: 'c_electric', name: 'ค่าไฟฟ้า', isFixed: false, defaultAmount: 0, dueDay: null, allowRollover: false, color: '#f59e0b', order: 3 },
+      'c_other': { id: 'c_other', name: 'ค่า Wi-Fi / เน็ตบ้าน', isFixed: true, defaultAmount: 0, dueDay: 28, allowRollover: true, color: '#10b981', order: 4 }
     };
 
     const defaultFundCategoriesPreset = {
@@ -1058,6 +1065,13 @@
       return Number.isInteger(val) ? val.toLocaleString() : val.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
+    function formatShortMonthTh(ym) {
+      if (!ym || !ym.includes('-')) return ym || '';
+      const [yy, mm] = ym.split('-');
+      const shortTh = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+      return `${shortTh[parseInt(mm, 10) - 1] || mm} ${yy.slice(-2)}`;
+    }
+
     function copyText(txt, label="เลขบัญชี") {
       if (!txt) return;
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1083,6 +1097,54 @@
         return settings.fundCategories;
       }
       return defaultFundCategoriesPreset;
+    }
+
+    // คำนวณยอดดิบของหมวดบิลในเดือนที่ระบุ
+    function getCategoryRawAmount(c, mData) {
+      if (!c) return 0;
+      const savedItems = (mData && mData.items) || {};
+      if (savedItems[c.id] !== undefined) return Number(savedItems[c.id]) || 0;
+      if (c.id === 'c_rent' && mData && mData.rent !== undefined) return Number(mData.rent) || 0;
+      if (c.id === 'c_water' && mData && mData.water !== undefined) return Number(mData.water) || 0;
+      if (c.id === 'c_electric' && mData && mData.electricDirect !== undefined) return Number(mData.electricDirect) || 0;
+      if (c.id === 'c_other' && mData && mData.other !== undefined) return Number(mData.other) || 0;
+      if (c.isFixed) return Number(c.defaultAmount) || 0;
+      return 0;
+    }
+
+    // ตรวจสอบว่าหมวดนี้เปิดระบบทบยอดหรือไม่ (ค่าเริ่มต้นเปิดให้เฉพาะค่าเน็ต c_other)
+    function isCategoryRolloverEnabled(c) {
+      if (!c) return false;
+      if (c.allowRollover !== undefined) return !!c.allowRollover;
+      return c.id === 'c_other';
+    }
+
+    // ดึงยอดค้างชำระจากเดือนก่อนหน้ามาทบในเดือนปัจจุบัน
+    function getCategoryRolloverInfo(c, targetMonth) {
+      if (!isCategoryRolloverEnabled(c)) {
+        return { rolloverAmount: 0, unpaidMonths: [] };
+      }
+      const pastMonths = Object.keys(allMonthsData || {})
+        .filter(m => /^\d{4}-\d{2}$/.test(m) && m < targetMonth)
+        .sort();
+
+      let rolloverAmount = 0;
+      const unpaidMonths = [];
+
+      pastMonths.forEach(m => {
+        const mData = allMonthsData[m];
+        if (!mData || typeof mData !== 'object') return;
+        const isPaid = !!(mData.paidBills && mData.paidBills[c.id]);
+        if (!isPaid) {
+          const rawAmt = getCategoryRawAmount(c, mData);
+          if (rawAmt > 0) {
+            rolloverAmount = Math.round((rolloverAmount + rawAmt) * 100) / 100;
+            unpaidMonths.push({ month: m, amount: rawAmt });
+          }
+        }
+      });
+
+      return { rolloverAmount, unpaidMonths };
     }
 
     function setSafeText(id, text) {
@@ -1303,7 +1365,7 @@
       const curData = (allMonthsData && allMonthsData[currentMonth]) || {};
       const hData = (curData.payments && curData.payments[memberId]) || { paidAmount: 0, paidCategories: {} };
       const hPaid = Number(hData.paidAmount || 0);
-      const remaining = Math.max(0, latestTotalPerPerson - hPaid);
+      const remaining = Math.max(0, Math.round((latestTotalPerPerson - hPaid) * 100) / 100);
       const paidCats = hData.paidCategories || {};
 
       activeHousePayState = {
@@ -1315,7 +1377,6 @@
 
       setSafeText('housePayMemberName', m.name || 'สมาชิก');
 
-      // สร้างรายการ Checkbox สำหรับโหมดจ่ายแยก
       const listEl = document.getElementById('housePayCategoriesList');
       if (listEl) {
         listEl.innerHTML = '';
@@ -1324,13 +1385,17 @@
           listEl.innerHTML = `<div class="text-xs text-slate-500 text-center py-2">ยังไม่มีรายการบิลที่มีการลงยอดในเดือนนี้</div>`;
         } else {
           billItemsWithAmt.forEach(it => {
-            const isAlreadyPaid = !!paidCats[it.id] || (hPaid >= latestTotalPerPerson && latestTotalPerPerson > 0);
+            const isAlreadyPaid = !!paidCats[it.id] || (hPaid >= latestTotalPerPerson - 0.01 && latestTotalPerPerson > 0);
+            const rolloverNote = it.rolloverAmount > 0 ? `<span class="text-[9px] text-cyan-300 block">🔄 รวมยอดทบ +${formatMoney(it.rolloverAmount)} ฿</span>` : '';
             listEl.innerHTML += `
               <label class="flex items-center justify-between p-2.5 rounded-xl border ${isAlreadyPaid ? 'bg-emerald-950/20 border-emerald-900/50 opacity-70' : 'bg-slate-900 border-slate-700 hover:border-emerald-500/50 cursor-pointer'} text-xs">
                 <div class="flex items-center gap-2">
                   <input type="checkbox" value="${it.id}" data-amt="${it.perPerson}" data-name="${it.name}" onchange="updateHousePayPreview()" class="house-pay-cat-cb w-4 h-4 accent-emerald-500" ${isAlreadyPaid ? 'disabled' : ''}>
-                  <span class="${isAlreadyPaid ? 'line-through text-slate-400' : 'text-slate-200 font-medium'}">${it.name}</span>
-                  ${isAlreadyPaid ? '<span class="text-[9px] bg-emerald-950 text-emerald-400 px-1.5 py-0.5 rounded-full">จ่ายแล้ว</span>' : ''}
+                  <div>
+                    <span class="${isAlreadyPaid ? 'line-through text-slate-400' : 'text-slate-200 font-medium'}">${it.name}</span>
+                    ${isAlreadyPaid ? '<span class="text-[9px] bg-emerald-950 text-emerald-400 px-1.5 py-0.5 rounded-full ml-1">จ่ายแล้ว</span>' : ''}
+                    ${rolloverNote}
+                  </div>
                 </div>
                 <span class="font-bold ${isAlreadyPaid ? 'text-emerald-500/70' : 'text-emerald-300'}">${formatMoney(it.perPerson)} ฿</span>
               </label>`;
@@ -1375,7 +1440,7 @@
         setSafeText('housePaySelectedSummary', 'จ่ายรวมทุกรายการที่ค้าง');
       } else {
         const checked = Array.from(document.querySelectorAll('.house-pay-cat-cb:checked'));
-        const sum = checked.reduce((acc, cb) => acc + (Number(cb.dataset.amt) || 0), 0);
+        const sum = Math.round(checked.reduce((acc, cb) => acc + (Number(cb.dataset.amt) || 0), 0) * 100) / 100;
         const names = checked.map(cb => cb.dataset.name);
         setSafeText('housePayTotalPreview', `${formatMoney(sum)} ฿`);
         setSafeText('housePaySelectedSummary', names.length > 0 ? `เลือก ${names.length} รายการ: ${names.join(', ')}` : 'กรุณาติ๊กเลือกอย่างน้อย 1 รายการ');
@@ -1395,7 +1460,7 @@
         if (checked.length === 0) {
           return customAlert("กรุณาติ๊กเลือกรายการบิลที่ต้องการจ่ายอย่างน้อย 1 รายการ", "⚠️");
         }
-        expectedAmt = checked.reduce((acc, cb) => acc + (Number(cb.dataset.amt) || 0), 0);
+        expectedAmt = Math.round(checked.reduce((acc, cb) => acc + (Number(cb.dataset.amt) || 0), 0) * 100) / 100;
         categoryIds = checked.map(cb => cb.value);
         categoryLabels = checked.map(cb => cb.dataset.name).join(', ');
       }
@@ -1539,7 +1604,6 @@
       const fuelBillsObj = (curData && curData.fuelBills) || {};
       const entries = Object.entries(fuelBillsObj).filter(([_, fb]) => fb && typeof fb === 'object');
 
-      // เรียงรอบที่ยังไม่จบขึ้นก่อน แล้วเรียงตามเวลาล่าสุด
       entries.sort((a, b) => {
         const compA = a[1].completed ? 1 : 0;
         const compB = b[1].completed ? 1 : 0;
@@ -1838,7 +1902,7 @@
     }
 
     // ==========================================
-    // ⚙️ จัดการประเภทค่าใช้จ่ายประจำ & วันครบกำหนดชำระ
+    // ⚙️ จัดการประเภทค่าใช้จ่ายประจำ & วันครบกำหนดชำระ + ทบยอด
     // ==========================================
     function toggleCatDefaultAmountUI() {
       const isFixed = document.getElementById('catIsFixedSelect')?.value === 'fixed';
@@ -1851,6 +1915,7 @@
       activeEditingCatId = catId;
       const cats = getActiveCategories();
       const modal = document.getElementById('billCatModal');
+      const cbRollover = document.getElementById('catAllowRolloverCb');
 
       if (catId === 'new') {
         setSafeText('billCatModalTitle', 'เพิ่มรายการค่าใช้จ่ายประจำ');
@@ -1858,6 +1923,7 @@
         setSafeValue('catIsFixedSelect', 'fixed');
         setSafeValue('catDefaultAmountInput', '');
         setSafeValue('catDueDayInput', '');
+        if (cbRollover) cbRollover.checked = false;
       } else {
         const c = cats[catId];
         if (!c) return;
@@ -1866,6 +1932,7 @@
         setSafeValue('catIsFixedSelect', c.isFixed ? 'fixed' : 'variable');
         setSafeValue('catDefaultAmountInput', c.defaultAmount || '');
         setSafeValue('catDueDayInput', c.dueDay || '');
+        if (cbRollover) cbRollover.checked = isCategoryRolloverEnabled(c);
       }
       toggleCatDefaultAmountUI();
       if (modal) modal.classList.remove('hidden');
@@ -1881,6 +1948,7 @@
       const name = document.getElementById('catNameInput')?.value.trim();
       const isFixed = document.getElementById('catIsFixedSelect')?.value === 'fixed';
       const defaultAmount = isFixed ? (Number(document.getElementById('catDefaultAmountInput')?.value) || 0) : 0;
+      const allowRollover = document.getElementById('catAllowRolloverCb')?.checked || false;
       const dueDayRaw = document.getElementById('catDueDayInput')?.value.trim();
       let dueDay = null;
       if (dueDayRaw !== '') {
@@ -1904,6 +1972,7 @@
         isFixed: isFixed,
         defaultAmount: defaultAmount,
         dueDay: dueDay,
+        allowRollover: allowRollover,
         color: chosenColor,
         order: cats[catId]?.order || (Object.keys(cats).length + 1)
       };
@@ -1933,10 +2002,13 @@
       Object.values(cats).forEach(c => {
         if (!c) return;
         const typeBadge = c.isFixed 
-          ? `<span class="bg-indigo-950 text-indigo-300 border border-indigo-800 text-[10px] px-2 py-0.5 rounded-full font-medium">📌 คงที่ ${Number(c.defaultAmount || 0).toLocaleString()} ฿</span>` 
+          ? `<span class="bg-indigo-950 text-indigo-300 border border-indigo-800 text-[10px] px-2 py-0.5 rounded-full font-medium">📌 คงที่ ${formatMoney(c.defaultAmount || 0)} ฿</span>` 
           : `<span class="bg-amber-950 text-amber-300 border border-amber-800 text-[10px] px-2 py-0.5 rounded-full font-medium">⚡ ผันแปร</span>`;
         const dueBadge = c.dueDay 
           ? `<span class="bg-slate-800 text-amber-300 border border-amber-500/40 text-[10px] px-2 py-0.5 rounded-full font-medium">📅 ทุกวันที่ ${c.dueDay}</span>`
+          : '';
+        const rolloverBadge = isCategoryRolloverEnabled(c)
+          ? `<span class="bg-cyan-950 text-cyan-300 border border-cyan-700/70 text-[10px] px-2 py-0.5 rounded-full font-medium">🔄 ทบยอดได้</span>`
           : '';
 
         container.innerHTML += `
@@ -1946,6 +2018,7 @@
               <span class="font-bold text-slate-200">${c.name}</span>
               ${typeBadge}
               ${dueBadge}
+              ${rolloverBadge}
             </div>
             <div class="flex gap-2.5">
               <button onclick="openBillCatModal('${c.id}')" class="text-amber-400 hover:underline">แก้ไข</button>
@@ -1960,7 +2033,7 @@
       const listEl = document.getElementById('billDueRemindersList');
       if (!box || !listEl) return;
 
-      const itemsWithDue = breakdownItems.filter(it => it.dueDay && Number(it.dueDay) >= 1 && Number(it.dueDay) <= 31);
+      const itemsWithDue = breakdownItems.filter(it => (it.dueDay && Number(it.dueDay) >= 1 && Number(it.dueDay) <= 31) || it.rolloverAmount > 0);
       if (itemsWithDue.length === 0) {
         box.classList.add('hidden');
         return;
@@ -1978,16 +2051,18 @@
       const paidBills = (curData && curData.paidBills) || {};
 
       const enriched = itemsWithDue.map(it => {
-        const clampedDay = Math.min(Number(it.dueDay), lastDayOfMonth);
+        const hasDue = !!(it.dueDay && Number(it.dueDay) >= 1 && Number(it.dueDay) <= 31);
+        const clampedDay = hasDue ? Math.min(Number(it.dueDay), lastDayOfMonth) : lastDayOfMonth;
         const dueDate = new Date(yInt, mInt - 1, clampedDay);
         dueDate.setHours(0, 0, 0, 0);
         const diffDays = Math.round((dueDate - today) / (1000 * 60 * 60 * 24));
         const isPaid = !!paidBills[it.id];
-        return { ...it, clampedDay, diffDays, isPaid };
+        return { ...it, hasDue, clampedDay, diffDays, isPaid };
       });
 
       enriched.sort((a, b) => {
         if (a.isPaid !== b.isPaid) return a.isPaid ? 1 : -1;
+        if ((b.rolloverAmount > 0) !== (a.rolloverAmount > 0)) return b.rolloverAmount > 0 ? 1 : -1;
         return a.diffDays - b.diffDays;
       });
 
@@ -2012,20 +2087,31 @@
           statusTag = `<span class="bg-sky-950 text-sky-300 border border-sky-800 px-2 py-0.5 rounded-full text-[10px] font-bold">🔵 อีก ${it.diffDays} วัน (วันที่ ${it.clampedDay})</span>`;
         }
 
+        let rolloverBanner = '';
+        if (!it.isPaid && it.rolloverAmount > 0 && Array.isArray(it.unpaidMonths) && it.unpaidMonths.length > 0) {
+          const monthLabels = it.unpaidMonths.map(u => `${formatShortMonthTh(u.month)} (${formatMoney(u.amount)} ฿)`).join(', ');
+          const warnCut = it.unpaidMonths.length >= 1 ? ' ⚠️ ค้างครบ 2 รอบอาจถูกระงับสัญญาณ' : '';
+          rolloverBanner = `<div class="text-[10px] text-cyan-300 bg-cyan-950/50 border border-cyan-700/50 rounded-lg px-2 py-1 mt-1">🔄 มียอดทบค้างจาก: <strong>${monthLabels}</strong> (เดือนนี้ ${formatMoney(it.baseAmount)} + ทบ ${formatMoney(it.rolloverAmount)} = <strong>${formatMoney(it.amount)} ฿</strong>)${warnCut}</div>`;
+          if (rowStyle === 'bg-slate-950/70 border-slate-800') {
+            rowStyle = 'bg-cyan-950/20 border-cyan-600/50';
+          }
+        }
+
         const safeNameEscaped = (it.name || '').replace(/'/g, "\\'");
         const amtLabel = it.amount > 0 ? `${formatMoney(it.amount)} ฿` : 'ยังไม่ลงยอด';
 
         listEl.innerHTML += `
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 p-3 rounded-2xl border ${rowStyle} text-xs">
-            <div class="space-y-0.5">
+            <div class="space-y-0.5 flex-1">
               <div class="flex flex-wrap items-center gap-1.5">
                 <span class="font-bold text-slate-100">${it.name}</span>
                 <span class="text-slate-400">(${amtLabel})</span>
                 ${statusTag}
               </div>
-              <div class="text-[10px] text-slate-400">กำหนดชำระทุกวันที่ ${it.clampedDay} ของเดือน</div>
+              <div class="text-[10px] text-slate-400">${it.hasDue ? `กำหนดชำระทุกวันที่ ${it.clampedDay} ของเดือน` : 'รายการทบยอดค้างชำระ'}</div>
+              ${rolloverBanner}
             </div>
-            <div class="flex flex-wrap gap-1.5 w-full sm:w-auto">
+            <div class="flex flex-wrap gap-1.5 w-full sm:w-auto flex-shrink-0">
               ${!it.isPaid ? `<button onclick="quickAdvanceBill('${safeNameEscaped}', ${it.amount || 0})" class="flex-1 sm:flex-initial bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1.5 rounded-xl text-[10px] font-bold transition shadow">💳 ฉันสำรองจ่ายก่อน</button>` : ''}
               <button onclick="toggleBillPaidStatus('${it.id}', ${!it.isPaid})" class="flex-1 sm:flex-initial ${it.isPaid ? 'bg-slate-800 text-slate-300 hover:bg-slate-700' : 'bg-emerald-700 hover:bg-emerald-600 text-white'} px-2.5 py-1.5 rounded-xl text-[10px] font-bold transition">
                 ${it.isPaid ? '↩️ ยกเลิกสถานะจ่าย' : '✅ ติ๊กว่าจ่ายแล้ว'}
@@ -2035,10 +2121,24 @@
       });
     }
 
-    function toggleBillPaidStatus(catId, newState) {
-      db.ref(`bills/${currentMonth}/paidBills/${catId}`).set(newState).catch(err => {
+    async function toggleBillPaidStatus(catId, newState) {
+      try {
+        await db.ref(`bills/${currentMonth}/paidBills/${catId}`).set(newState);
+
+        // ถ้าติ๊กว่าจ่ายแล้ว และรายการนี้มียอดทบมาจากเดือนก่อนหน้า ให้เคลียร์เดือนก่อนหน้าเป็นจ่ายแล้วด้วย
+        if (newState === true) {
+          const item = latestBreakdownItems.find(it => it.id === catId);
+          if (item && Array.isArray(item.unpaidMonths) && item.unpaidMonths.length > 0) {
+            const updates = {};
+            item.unpaidMonths.forEach(u => {
+              updates[`bills/${u.month}/paidBills/${catId}`] = true;
+            });
+            await db.ref().update(updates);
+          }
+        }
+      } catch (err) {
         customAlert("เกิดข้อผิดพลาด: " + err.message, "❌");
-      });
+      }
     }
 
     function quickAdvanceBill(billName, billAmt) {
@@ -2062,34 +2162,20 @@
 
       const cats = getActiveCategories();
       const curData = (allMonthsData && allMonthsData[currentMonth]) || {};
-      const savedItems = curData.items || {};
 
       Object.values(cats).forEach(c => {
         if (!c) return;
-        let val = '';
-        if (savedItems[c.id] !== undefined) {
-          val = savedItems[c.id];
-        } else if (c.id === 'c_rent' && curData.rent !== undefined) {
-          val = curData.rent;
-        } else if (c.id === 'c_water' && curData.water !== undefined) {
-          val = curData.water;
-        } else if (c.id === 'c_electric' && curData.electricDirect !== undefined) {
-          val = curData.electricDirect;
-        } else if (c.id === 'c_other' && curData.other !== undefined) {
-          val = curData.other;
-        } else if (c.isFixed) {
-          val = c.defaultAmount || 0;
-        }
-
+        const val = getCategoryRawAmount(c, curData);
         const tagText = c.isFixed ? `<span class="text-indigo-400 font-normal">(คงที่)</span>` : `<span class="text-amber-400 font-normal">(ตามมิเตอร์)</span>`;
         const dueText = c.dueDay ? `<span class="text-amber-300 text-[10px] ml-1">📅 วันที่ ${c.dueDay}</span>` : '';
+        const rolloverText = isCategoryRolloverEnabled(c) ? `<span class="text-cyan-400 text-[10px] ml-1">🔄 ทบยอดได้</span>` : '';
 
         container.innerHTML += `
           <div>
             <label class="block text-xs mb-1 text-slate-300 font-medium">
-              ${c.name} ${tagText} ${dueText}
+              ${c.name} ${tagText} ${dueText} ${rolloverText}
             </label>
-            <input type="number" id="inpCat_${c.id}" value="${val}" placeholder="0" class="w-full bg-slate-800 rounded-xl p-2.5 text-sm text-slate-100 border border-slate-700 outline-none focus:border-emerald-500">
+            <input type="number" step="any" id="inpCat_${c.id}" value="${val || ''}" placeholder="0" class="w-full bg-slate-800 rounded-xl p-2.5 text-sm text-slate-100 border border-slate-700 outline-none focus:border-emerald-500">
           </div>`;
       });
     }
@@ -2459,7 +2545,7 @@
     }
 
     // ==========================================
-    // 📊 คำนวณยอดเงินทั้งหมด + ค่าน้ำมันรายอาทิตย์ + กองกลางรีเซ็ตอัตโนมัติ
+    // 📊 คำนวณยอดเงินทั้งหมด + ทบยอดค่าเน็ต + ค่าน้ำมัน + กองกลางรีเซ็ตอัตโนมัติ
     // ==========================================
     function calculateAndRender() {
       const activeEntries = Object.entries(members).filter(([_, m]) => m && m.active);
@@ -2467,7 +2553,6 @@
       setSafeText('overviewActiveCount', activeCount);
 
       const curData = (allMonthsData && allMonthsData[currentMonth]) || {};
-      const savedItems = curData.items || {};
       const cats = getActiveCategories();
 
       // เรนเดอร์แท็บค่าน้ำมันรายอาทิตย์
@@ -2478,34 +2563,34 @@
 
       Object.values(cats).forEach(c => {
         if (!c) return;
-        let amt = 0;
-        if (savedItems[c.id] !== undefined) amt = Number(savedItems[c.id]) || 0;
-        else if (c.id === 'c_rent' && curData.rent !== undefined) amt = Number(curData.rent) || 0;
-        else if (c.id === 'c_water' && curData.water !== undefined) amt = Number(curData.water) || 0;
-        else if (c.id === 'c_electric' && curData.electricDirect !== undefined) amt = Number(curData.electricDirect) || 0;
-        else if (c.id === 'c_other' && curData.other !== undefined) amt = Number(curData.other) || 0;
-        else if (c.isFixed) amt = Number(c.defaultAmount) || 0;
+        const baseAmt = getCategoryRawAmount(c, curData);
+        const rollInfo = getCategoryRolloverInfo(c, currentMonth);
+        const amt = Math.round((baseAmt + rollInfo.rolloverAmount) * 100) / 100;
 
-        totalHouseBill += amt;
-        const perPersonShare = Math.round(amt / activeCount);
+        totalHouseBill = Math.round((totalHouseBill + amt) * 100) / 100;
+        const perPersonShare = Math.round((amt / activeCount) * 100) / 100;
 
         breakdownItems.push({
           id: c.id,
           name: c.name,
+          baseAmount: baseAmt,
+          rolloverAmount: rollInfo.rolloverAmount,
+          unpaidMonths: rollInfo.unpaidMonths,
           amount: amt,
           perPerson: perPersonShare,
           isFixed: c.isFixed,
           dueDay: c.dueDay || null,
+          allowRollover: isCategoryRolloverEnabled(c),
           color: c.color || '#10b981'
         });
       });
 
       latestBreakdownItems = breakdownItems;
-      const totalPerPerson = Math.round(totalHouseBill / activeCount);
+      const totalPerPerson = Math.round((totalHouseBill / activeCount) * 100) / 100;
       latestTotalPerPerson = totalPerPerson;
 
       renderBillDueReminders(breakdownItems, curData);
-      setSafeHTML('dashPerPerson', `${totalPerPerson.toLocaleString()} <span class="text-sm text-emerald-400 font-normal">บ./คน</span>`);
+      setSafeHTML('dashPerPerson', `${formatMoney(totalPerPerson)} <span class="text-sm text-emerald-400 font-normal">บ./คน</span>`);
 
       // 1. เรนเดอร์การ์ดรายละเอียดบิลย่อย
       const detailsContainer = document.getElementById('houseBillDetails');
@@ -2516,20 +2601,24 @@
             ? `<span class="text-[9px] bg-indigo-950/80 text-indigo-300 border border-indigo-800/80 px-1.5 py-0.2 rounded font-medium">📌 คงที่</span>`
             : `<span class="text-[9px] bg-amber-950/80 text-amber-300 border border-amber-800/80 px-1.5 py-0.2 rounded font-medium">⚡ ผันแปร</span>`;
           const dueLine = item.dueDay ? `<div class="text-[9px] text-amber-300/90 mt-0.5">📅 ครบกำหนดวันที่ ${item.dueDay}</div>` : '';
+          const rolloverLine = item.rolloverAmount > 0
+            ? `<div class="text-[9px] text-cyan-300 mt-0.5 font-medium">🔄 ทบค้าง +${formatMoney(item.rolloverAmount)} ฿</div>`
+            : '';
 
           detailsContainer.innerHTML += `
-            <div class="bg-slate-950/60 border border-slate-800 p-3 rounded-2xl flex flex-col justify-between">
+            <div class="bg-slate-950/60 border ${item.rolloverAmount > 0 ? 'border-cyan-500/50' : 'border-slate-800'} p-3 rounded-2xl flex flex-col justify-between">
               <div>
                 <div class="flex justify-between items-center gap-1 mb-1">
                   <span class="text-[11px] text-slate-300 font-medium truncate">${item.name}</span>
                   ${typeTag}
                 </div>
-                <div class="text-sm font-bold text-slate-100">${item.amount.toLocaleString()} ฿</div>
+                <div class="text-sm font-bold text-slate-100">${formatMoney(item.amount)} ฿</div>
+                ${rolloverLine}
                 ${dueLine}
               </div>
               <div class="mt-2.5 pt-2 border-t border-slate-800/80 flex justify-between items-center text-[10px]">
                 <span class="text-slate-400">ตกคนละ:</span>
-                <span class="text-emerald-400 font-bold tracking-tight">${item.perPerson.toLocaleString()} ฿</span>
+                <span class="text-emerald-400 font-bold tracking-tight">${formatMoney(item.perPerson)} ฿</span>
               </div>
             </div>`;
         });
@@ -2538,11 +2627,11 @@
           <div class="bg-emerald-950/30 border border-emerald-500/40 p-3 rounded-2xl flex flex-col justify-between col-span-2 sm:col-span-1">
             <div>
               <div class="text-[11px] text-emerald-400 font-bold mb-1">รวมบิลบ้านทั้งหมด</div>
-              <div class="text-base font-black text-emerald-300">${totalHouseBill.toLocaleString()} ฿</div>
+              <div class="text-base font-black text-emerald-300">${formatMoney(totalHouseBill)} ฿</div>
             </div>
             <div class="mt-2.5 pt-2 border-t border-emerald-500/20 flex justify-between items-center text-[10px]">
               <span class="text-emerald-300/80 font-medium">รวมตกคนละ:</span>
-              <span class="text-white font-black text-xs">${totalPerPerson.toLocaleString()} ฿</span>
+              <span class="text-white font-black text-xs">${formatMoney(totalPerPerson)} ฿</span>
             </div>
           </div>`;
       }
@@ -2641,7 +2730,6 @@
       let generalFundPool = Number(settings.initialFund) || 0;
       let settleEscrowPool = 0;
 
-      // ฟังก์ชันตรวจสอบว่าทุกคนเคลียร์ยอดรอบปัจจุบันครบหรือยัง ถ้าครบให้รีเซ็ตอัตโนมัติ
       const checkAndAutoResetIfSettled = () => {
         const totalOut = Object.values(memberOutOfPocket).reduce((s, v) => s + v, 0);
         if (totalOut <= 0.01) return;
@@ -2663,7 +2751,6 @@
           }
         });
 
-        // เมื่อทุกคนจ่ายและได้รับเงินคืนครบแล้ว รีเซ็ตยอดสำรองจ่ายรอบเก่าทิ้งทันที
         if (allBalanced) {
           resetCycleMaps();
         }
@@ -2709,7 +2796,6 @@
           }
         }
 
-        // เช็กหลังทุกเหตุการณ์ว่าจบรอบและเคลียร์ครบหรือยัง
         if (ev.type === 'deposit' || ev.type === 'reimburse') {
           checkAndAutoResetIfSettled();
         }
@@ -3246,17 +3332,10 @@
 
       targetMonths.forEach(mth => {
         const md = (allMonthsData && allMonthsData[mth]) || {};
-        const savedItems = md.items || {};
 
         Object.values(cats).forEach(c => {
           if (!c) return;
-          let amt = 0;
-          if (savedItems[c.id] !== undefined) amt = Number(savedItems[c.id]) || 0;
-          else if (c.id === 'c_rent' && md.rent !== undefined) amt = Number(md.rent) || 0;
-          else if (c.id === 'c_water' && md.water !== undefined) amt = Number(md.water) || 0;
-          else if (c.id === 'c_electric' && md.electricDirect !== undefined) amt = Number(md.electricDirect) || 0;
-          else if (c.id === 'c_other' && md.other !== undefined) amt = Number(md.other) || 0;
-          else if (c.isFixed) amt = Number(c.defaultAmount) || 0;
+          const amt = getCategoryRawAmount(c, md);
           catTotals[c.id] = (catTotals[c.id] || 0) + amt;
         });
 
@@ -3289,7 +3368,7 @@
       categories.push({ name: 'ของใช้ส่วนกลาง', amount: totalFundExp, color: '#a855f7' });
 
       const total = categories.reduce((sum, item) => sum + item.amount, 0);
-      setSafeText('donutTotalText', total > 0 ? `${total.toLocaleString()} ฿` : '0 ฿');
+      setSafeText('donutTotalText', total > 0 ? `${formatMoney(total)} ฿` : '0 ฿');
 
       const breakdownContainer = document.getElementById('donutBreakdownList');
       if (breakdownContainer) {
@@ -3299,7 +3378,7 @@
           breakdownContainer.innerHTML += `
             <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/60 text-[11px]">
               <span class="text-slate-300 font-medium truncate">${cat.name}</span>
-              <span class="text-slate-100 font-bold">${cat.amount.toLocaleString()} ฿ (${pct}%)</span>
+              <span class="text-slate-100 font-bold">${formatMoney(cat.amount)} ฿ (${pct}%)</span>
             </div>`;
         });
       }
@@ -3348,14 +3427,14 @@
         
         window.cachedSlips.house[mId] = hSlips;
 
-        const isFullyPaid = hPaid >= houseBillAmt && houseBillAmt > 0;
+        const remainingAmt = Math.max(0, Math.round((houseBillAmt - hPaid) * 100) / 100);
+        const isFullyPaid = hPaid >= houseBillAmt - 0.01 && houseBillAmt > 0;
         let statusBadge = isFullyPaid
           ? `<span class="bg-emerald-950 text-emerald-400 border border-emerald-800 px-2 py-0.5 rounded-full text-[10px] font-bold">✅ จ่ายครบแล้ว</span>`
           : (hPaid > 0 
-              ? `<span class="bg-amber-950 text-amber-400 border border-amber-800 px-2 py-0.5 rounded-full text-[10px] font-bold">ค้าง ${formatMoney(houseBillAmt - hPaid)} ฿</span>` 
+              ? `<span class="bg-amber-950 text-amber-400 border border-amber-800 px-2 py-0.5 rounded-full text-[10px] font-bold">ค้าง ${formatMoney(remainingAmt)} ฿</span>` 
               : `<span class="bg-slate-800 text-slate-400 border border-slate-700 px-2 py-0.5 rounded-full text-[10px] font-bold">รอจ่าย ${formatMoney(houseBillAmt)} ฿</span>`);
 
-        // ป้ายสถานะแยกหมวดหมู่ย่อยบนการ์ด
         let catBadgesHTML = '';
         if (activeBillItems.length > 0) {
           catBadgesHTML = `<div class="flex flex-wrap justify-center gap-1 mt-2">`;
@@ -3411,18 +3490,19 @@
     function renderTransactionsTab(breakdownItems, totalHouseBill, activeCount, totalPerPerson) {
       let rows = '';
       breakdownItems.forEach(item => {
+        const rollTag = item.rolloverAmount > 0 ? ` <span class="text-[10px] text-cyan-400">(รวมทบ +${formatMoney(item.rolloverAmount)} ฿)</span>` : '';
         rows += `
           <tr>
-            <td class="p-2.5 font-medium">${item.name} ${item.isFixed ? '<span class="text-[10px] text-indigo-400">(คงที่)</span>' : ''}</td>
-            <td class="p-2.5 text-right font-medium">${item.amount.toLocaleString()} ฿</td>
-            <td class="p-2.5 text-right text-emerald-400 font-bold">${item.perPerson.toLocaleString()} ฿</td>
+            <td class="p-2.5 font-medium">${item.name} ${item.isFixed ? '<span class="text-[10px] text-indigo-400">(คงที่)</span>' : ''}${rollTag}</td>
+            <td class="p-2.5 text-right font-medium">${formatMoney(item.amount)} ฿</td>
+            <td class="p-2.5 text-right text-emerald-400 font-bold">${formatMoney(item.perPerson)} ฿</td>
           </tr>`;
       });
       rows += `
         <tr class="border-t-2 border-slate-700 bg-slate-950/40">
           <td class="p-2.5 font-black text-white">รวมค่าบ้านทั้งหมด (${activeCount} คน)</td>
-          <td class="p-2.5 text-right font-black text-emerald-400">${totalHouseBill.toLocaleString()} ฿</td>
-          <td class="p-2.5 text-right font-black text-emerald-300">${totalPerPerson.toLocaleString()} ฿/คน</td>
+          <td class="p-2.5 text-right font-black text-emerald-400">${formatMoney(totalHouseBill)} ฿</td>
+          <td class="p-2.5 text-right font-black text-emerald-300">${formatMoney(totalPerPerson)} ฿/คน</td>
         </tr>`;
       setSafeHTML('txExpensesTable', rows);
     }
@@ -3702,7 +3782,7 @@
             categoryIds.forEach(cId => {
               updatedPaidCats[cId] = true;
             });
-          } else if (newPaidAmount >= latestTotalPerPerson && latestTotalPerPerson > 0) {
+          } else if (newPaidAmount >= latestTotalPerPerson - 0.01 && latestTotalPerPerson > 0) {
             latestBreakdownItems.forEach(it => {
               if (it.perPerson > 0) updatedPaidCats[it.id] = true;
             });
@@ -3813,7 +3893,6 @@
           await db.ref(`${dbPath}/slips/${slipToDelete.id}`).remove();
 
           if (paymentType === 'house') {
-            // คำนวณหมวดหมู่ที่จ่ายแล้วใหม่จากสลิปที่เหลือ
             const remainingSlipsSnap = await db.ref(`${dbPath}/slips`).once('value');
             const remainingSlips = remainingSlipsSnap.val() || {};
             const rebuiltPaidCats = {};
@@ -3824,7 +3903,7 @@
                 });
               }
             });
-            if (newPaidAmount >= latestTotalPerPerson && latestTotalPerPerson > 0) {
+            if (newPaidAmount >= latestTotalPerPerson - 0.01 && latestTotalPerPerson > 0) {
               latestBreakdownItems.forEach(it => {
                 if (it.perPerson > 0) rebuiltPaidCats[it.id] = true;
               });
@@ -3847,32 +3926,29 @@
         return;
       }
       const curData = (allMonthsData && allMonthsData[currentMonth]) || {};
-      const savedItems = curData.items || {};
-      const cats = getActiveCategories();
       const activeCount = Object.values(members).filter(m => m && m.active).length || 1;
       
       const wb = XLSX.utils.book_new();
       const expenseData = [
         ["รายงานค่าใช้จ่ายบ้านพักประจำเดือน", currentMonth], [],
-        ["รายการ", "ประเภท", "ยอดรวม (บาท)", "จำนวนคนหาร", "ยอดต่อคน (บาท)"]
+        ["รายการ", "ประเภท", "ยอดเดือนนี้ (บาท)", "ยอดทบค้าง (บาท)", "ยอดรวม (บาท)", "จำนวนคนหาร", "ยอดต่อคน (บาท)"]
       ];
 
       let totalAll = 0;
-      Object.values(cats).forEach(c => {
-        if (!c) return;
-        let amt = 0;
-        if (savedItems[c.id] !== undefined) amt = Number(savedItems[c.id]) || 0;
-        else if (c.id === 'c_rent' && curData.rent !== undefined) amt = Number(curData.rent) || 0;
-        else if (c.id === 'c_water' && curData.water !== undefined) amt = Number(curData.water) || 0;
-        else if (c.id === 'c_electric' && curData.electricDirect !== undefined) amt = Number(curData.electricDirect) || 0;
-        else if (c.id === 'c_other' && curData.other !== undefined) amt = Number(curData.other) || 0;
-        else if (c.isFixed) amt = Number(c.defaultAmount) || 0;
-        
-        totalAll += amt;
-        expenseData.push([c.name, c.isFixed ? "คงที่" : "ผันแปร", amt, activeCount, Math.round(amt / activeCount)]);
+      latestBreakdownItems.forEach(item => {
+        totalAll = Math.round((totalAll + item.amount) * 100) / 100;
+        expenseData.push([
+          item.name,
+          item.isFixed ? "คงที่" : "ผันแปร",
+          item.baseAmount,
+          item.rolloverAmount,
+          item.amount,
+          activeCount,
+          item.perPerson
+        ]);
       });
 
-      expenseData.push(["ยอดรวมทั้งสิ้น", "-", totalAll, activeCount, Math.round(totalAll / activeCount)]);
+      expenseData.push(["ยอดรวมทั้งสิ้น", "-", "-", "-", totalAll, activeCount, latestTotalPerPerson]);
 
       const wsExpenses = XLSX.utils.aoa_to_sheet(expenseData);
       XLSX.utils.book_append_sheet(wb, wsExpenses, "สรุปบิลประจำเดือน");
