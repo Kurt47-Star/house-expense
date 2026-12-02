@@ -1,273 +1,450 @@
 <!DOCTYPE html>
-<html lang="th" data-theme="ocean" data-mode="dark" data-tier="premium" data-surface="liquid">
+<html lang="th" data-mode="dark" data-theme="ocean" data-surface="liquid-glass" data-fx-spatial="0" data-fx-glow="0" data-fx-aura="0" data-fx-frost="0" data-fx-lantern="0" data-fx-scanline="0">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#06111d" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>บ้านพักเรา — Smart House Pro</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#061322">
+  <title>บ้านพักเรา — Smart House Ultimate Edition</title>
+  <link rel="manifest" href="./manifest.json">
 
-  <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./css/base.css" />
-  <link rel="stylesheet" href="./css/themes.css" />
-  <link rel="stylesheet" href="./css/surfaces.css" />
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- QRCode.js for PromptPay EMVCo QR -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- Tesseract.js for Slip OCR -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <!-- Google Fonts: Kanit -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
-  <!-- Tesseract OCR + QR Code Generator (loaded for Step 5) -->
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+  <!-- Ultimate Edition Styles -->
+  <link rel="stylesheet" href="./css/base.css">
 </head>
-<body data-fx-glow="false" data-fx-frost="false" data-fx-lantern="false" data-fx-scanline="false">
 
-  <!-- Dual Canvas Layers (Background Motion + Foreground Tap/Celebration FX) -->
-  <canvas id="bgCanvas"></canvas>
-  <canvas id="fxCanvas"></canvas>
+<body class="tier-premium flex justify-center relative" data-surface="liquid-glass" data-fx-spatial="0" data-fx-glow="0" data-fx-aura="0" data-fx-frost="0" data-fx-lantern="0" data-fx-scanline="0">
 
-  <!-- Themed Splash Screen -->
+  <!-- 0) THEMED SPLASH SCREEN -->
   <div id="splashScreen">
-    <div style="font-size: 46px;">🏡</div>
-    <div style="font-size: 20px; font-weight: 800;">บ้านพักเรา</div>
-    <div id="splashMeta" class="text-muted" style="font-size: 12.5px;">กำลังซิงก์ข้อมูลบ้านพัก...</div>
+    <div class="splash-logo w-20 h-20 rounded-[26px] flex items-center justify-center text-4xl mb-4" style="background: var(--accent-soft); border: 2px solid var(--accent);">🏡</div>
+    <h1 class="text-2xl font-black t-main tracking-tight">บ้านพักเรา</h1>
+    <div id="splashThemeLabel" class="text-xs font-semibold t-accent mt-1">🌊 Deep Ocean • Dark Mode • Liquid Glass</div>
+    <div class="w-44 h-1.5 rounded-full overflow-hidden mt-5" style="background: var(--card-sub);">
+      <div id="splashBar" class="h-full rounded-full transition-all duration-700" style="width: 25%; background: linear-gradient(90deg, var(--accent), var(--accent-2));"></div>
+    </div>
+    <div id="splashMeta" class="text-[11px] t-muted mt-2.5">กำลังซิงก์ข้อมูลบ้านพัก...</div>
   </div>
 
-  <!-- Apple Dynamic Island Notification -->
-  <div id="dynamicIsland" class="dynamic-island" role="status" aria-live="polite">
-    <span id="islandIcon">✨</span>
-    <span id="islandText">พร้อมใช้งาน</span>
+  <!-- 1) FULL-VIEWPORT ANIMATED BACKGROUND CANVAS (z-0) -->
+  <canvas id="bgCanvas" class="fixed inset-0 w-full h-full z-0 pointer-events-none"></canvas>
+
+  <!-- 2) FOREGROUND PARTICLE & CELEBRATION FX CANVAS (z-90) -->
+  <canvas id="fxCanvas" class="fixed inset-0 w-full h-full z-[90] pointer-events-none"></canvas>
+
+  <!-- 3) APPLE DYNAMIC ISLAND TOAST (z-110) -->
+  <div id="dynamicIsland">
+    <span id="diIcon" class="text-base">✨</span>
+    <span id="diText" class="text-xs font-semibold truncate">พร้อมใช้งาน</span>
   </div>
 
-  <!-- Main Mobile-First App Shell -->
-  <div class="app-shell">
+  <!-- 4) MAIN MOBILE-FIRST APP CONTAINER -->
+  <div class="relative z-10 w-full max-w-md min-h-screen flex flex-col">
 
-    <!-- Top Bar -->
-    <header class="top-bar">
-      <button id="identityBtn" class="identity-chip" type="button" title="สลับตัวตนสมาชิก">
-        <span id="topAvatarWrap" class="avatar-frame">
-          <span id="topAvatar" class="identity-avatar">⚡</span>
-        </span>
-        <span id="topMemberName">ช็อกเกอร์</span>
-        <span class="text-soft" style="font-size: 11px;">▾</span>
-      </button>
+    <!-- ================= STICKY COMPACT 2-ROW TOP BAR ================= -->
+    <header class="apple-glass sticky top-0 z-30 border-b px-3.5 pt-2.5 pb-2 space-y-2">
+      <div class="flex items-center justify-between gap-1.5">
+        <!-- Member Switcher Pill -->
+        <button id="btnMemberPill" type="button" class="apple-sub flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-full active:scale-95 transition max-w-[140px]">
+          <span id="pillAvatarWrap" class="avatar-wrap frame-lightning w-7 h-7 text-xs font-bold" style="background: var(--accent-soft); color: var(--accent);">
+            <span id="pillAvatar">⚡</span>
+          </span>
+          <span id="pillName" class="text-xs font-bold t-main truncate">เลือกชื่อ</span>
+          <span class="text-[10px] t-muted">▾</span>
+        </button>
 
-      <div class="top-actions">
-        <button id="soundToggleBtn" class="icon-btn active" type="button" title="เปิด/ปิดเสียง">🔊</button>
-        <button id="modeToggleBtn" class="icon-btn" type="button" title="สลับโหมดสว่าง/มืด">🌙</button>
-        <button id="cosmeticBtn" class="icon-btn" type="button" title="Cosmetic Studio (ธีม & พื้นผิว)">🎨</button>
-        <button id="helpTourBtn" class="icon-btn" type="button" title="วิธีใช้งาน">?</button>
+        <!-- Compact Quick Controls -->
+        <div class="flex items-center gap-1 flex-shrink-0">
+          <button id="btnModeToggle" type="button" title="สลับโหมดสว่าง / โหมดมืด" class="apple-sub w-8 h-8 rounded-full flex items-center justify-center text-xs active:scale-90 transition">🌙</button>
+          <button id="btnQuickSurface" type="button" title="สลับพื้นผิว Surface Add-on" class="px-2 py-1 rounded-full text-[10px] font-bold flex items-center gap-0.5 active:scale-95 transition border" style="background: var(--accent-soft); color: var(--accent); border-color: var(--accent);">
+            <span id="quickSurfaceIcon">💧</span><span id="quickSurfaceLabel">Glass</span>
+          </button>
+          <button id="btnSoundToggle" type="button" title="เปิด/ปิดเสียง" class="apple-sub w-7 h-7 rounded-full flex items-center justify-center text-[11px] active:scale-90 transition">🔊</button>
+          <button id="btnLiteToggle" type="button" title="โหมดประหยัดพลังงาน (Lite Mode)" class="apple-sub w-7 h-7 rounded-full flex items-center justify-center text-[11px] active:scale-90 transition">⚡</button>
+          <button id="btnThemes" type="button" title="Cosmetic Studio" class="apple-sub relative w-8 h-8 rounded-full flex items-center justify-center text-xs active:scale-90 transition">
+            🎨
+            <span class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border border-black/30" style="background: var(--accent);"></span>
+          </button>
+          <button id="btnGuide" type="button" title="คู่มือแนะนำ" class="apple-sub w-7 h-7 rounded-full flex items-center justify-center text-xs font-extrabold t-muted active:scale-90 transition">?</button>
+        </div>
+      </div>
+
+      <!-- Row 2: Theme + Surface Pills & Month Switcher -->
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span id="headerTierPill" class="text-[10px] font-bold px-2 py-0.5 rounded-full apple-sub t-accent truncate">🌊 Deep Ocean • Premium • Dark</span>
+          <button id="headerSurfacePill" type="button" class="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0 active:scale-95 transition" style="background: var(--accent-soft); color: var(--accent);">💧 Liquid Glass</button>
+        </div>
+        <div class="apple-sub flex items-center rounded-full p-0.5 flex-shrink-0">
+          <button id="prevMonthBtn" type="button" class="w-6 h-5 rounded-full flex items-center justify-center t-muted text-[10px] active:scale-90 transition">◀</button>
+          <span id="topMonthLabel" class="px-1.5 text-[11px] font-bold t-accent min-w-[66px] text-center select-none">ธ.ค. 2026</span>
+          <button id="nextMonthBtn" type="button" class="w-6 h-5 rounded-full flex items-center justify-center t-muted text-[10px] active:scale-90 transition">▶</button>
+        </div>
       </div>
     </header>
 
-    <!-- Sub-header: Active Theme Tier + Month Switcher -->
-    <div class="sub-header">
-      <button id="themeBadgeBtn" class="theme-pill" type="button">
-        <span>✨</span>
-        <strong id="activeThemeLabel">Deep Ocean</strong>
-        <span id="activeTierLabel" class="text-soft">• Premium</span>
-      </button>
+    <!-- ================= MAIN SCROLLABLE CONTENT ================= -->
+    <main class="flex-1 px-4 pt-4 pb-28 space-y-4">
 
-      <div class="month-switcher">
-        <button id="prevMonthBtn" class="month-btn" type="button" aria-label="เดือนก่อนหน้า">◀</button>
-        <span id="monthLabel">ธ.ค. 2026</span>
-        <button id="nextMonthBtn" class="month-btn" type="button" aria-label="เดือนถัดไป">▶</button>
-      </div>
-    </div>
-
-    <!-- ==================================================================
-         TAB 1: หน้าหลัก (Overview & Urgent Duty)
-         ================================================================== -->
-    <main id="tab-home" class="page-view active">
-      <section class="hero-greeting">
-        <div id="todayDateLabel" class="hero-date">วันพฤหัสบดีที่ 3 ธันวาคม 2026</div>
-        <h1 class="hero-title">สวัสดีชาวบ้านพัก 👋</h1>
-      </section>
-
-      <!-- Urgent Routine / Duty Card (Shows most urgent task first) -->
-      <section id="homeDutyCard" class="glass-card">
-        <div class="card-header">
-          <h2 class="card-title">📅 กิจวัตร &amp; เวรประจำบ้าน</h2>
-          <button id="openDutySettingsBtn" class="pill-badge" type="button">⚙️ ตั้งค่าเวร</button>
+      <!-- ==================== TAB 1: หน้าหลัก (HOME) ==================== -->
+      <section id="view-home" class="space-y-4 stagger-in">
+        <!-- Personalized Greeting -->
+        <div class="flex items-center justify-between gap-3 px-1">
+          <div class="flex items-center gap-3 min-w-0">
+            <button id="homeAvatarWrap" type="button" class="avatar-wrap frame-lightning w-12 h-12 text-2xl active:scale-95 transition" style="background: var(--accent-soft); color: var(--accent);">
+              <span id="homeAvatarIcon">⚡</span>
+            </button>
+            <div class="min-w-0">
+              <div id="todayDateLabel" class="text-[11px] t-muted">กำลังโหลดวันที่...</div>
+              <h1 id="homeGreeting" class="text-lg font-extrabold t-main truncate">สวัสดีชาวบ้านพัก 👋</h1>
+              <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                <span id="homeTitleBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full" style="background: var(--accent-soft); color: var(--accent);">👑 ชาวบ้านพัก</span>
+                <button id="homeActiveFxBadge" type="button" class="text-[10px] font-bold px-2 py-0.5 rounded-full apple-sub t-accent active:scale-95 transition">💧 Liquid Glass</button>
+                <button id="btnOpenAchFromHome" type="button" class="text-[10px] font-bold px-2 py-0.5 rounded-full apple-sub t-warning active:scale-95 transition">🏆 รางวัล</button>
+              </div>
+            </div>
+          </div>
         </div>
-        <div id="homeDutyContent" class="text-muted" style="font-size: 13px;">กำลังโหลดข้อมูลเวร...</div>
+
+        <!-- House Routines Smart Banner -->
+        <div id="homeRoutinesCard" class="glass-card p-4 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-bold t-muted">📅 กิจวัตร &amp; เวรประจำบ้าน</span>
+            <button id="openDutySettingsBtn" type="button" class="px-2.5 py-1 rounded-full text-[10px] font-bold active:scale-95 transition" style="background: var(--accent-soft); color: var(--accent);">⚙️ ตั้งค่าเวร</button>
+          </div>
+          <div id="homeRoutinesList" class="space-y-2.5"></div>
+        </div>
+
+        <!-- Weekly Shared Fund Summary Card on Home -->
+        <div id="homeWeeklyFundCard" class="hero-card p-4 space-y-3"></div>
+
+        <!-- Compact Jump Tiles (Bills & Fuel) -->
+        <div class="grid grid-cols-2 gap-3">
+          <button id="homeTileBills" type="button" class="glass-card p-3.5 text-left space-y-1.5 active:scale-[0.97] transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xl">🧾</span>
+              <span class="text-[10px] font-bold t-accent">ดูบิล ›</span>
+            </div>
+            <div class="text-xs font-bold t-main">บิลค่าบ้านเดือนนี้</div>
+            <div id="homeTileBillsAmt" class="text-lg font-black t-accent">0 ฿</div>
+            <div id="homeTileBillsSub" class="text-[10px] t-muted truncate">กำลังโหลด...</div>
+          </button>
+
+          <button id="homeTileFuel" type="button" class="glass-card p-3.5 text-left space-y-1.5 active:scale-[0.97] transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xl">⛽</span>
+              <span class="text-[10px] font-bold t-warning">ไปปั๊ม ›</span>
+            </div>
+            <div class="text-xs font-bold t-main">หารค่าน้ำมัน</div>
+            <div id="homeTileFuelAmt" class="text-lg font-black t-warning">0%</div>
+            <div id="homeTileFuelSub" class="text-[10px] t-muted truncate">กำลังโหลด...</div>
+          </button>
+        </div>
       </section>
 
-      <!-- Weekly Group Fund Summary on Home -->
-      <section id="homeWeeklyCard" class="glass-card">
-        <div class="card-header">
-          <h2 class="card-title">🗓️ กองกลางสัปดาห์นี้</h2>
-          <span id="homeWeeklyRateBadge" class="pill-badge accent">150 ฿ / คน</span>
+      <!-- ==================== TAB 2: บิลบ้าน (HOUSE BILLS) ==================== -->
+      <section id="view-bills" class="hidden space-y-4 stagger-in">
+        <div class="hero-card p-5 space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="text-xs font-semibold t-muted">🏠 ค่าใช้จ่ายประจำบ้าน (<span class="month-inline">ธ.ค. 2026</span>)</div>
+              <div class="text-3xl font-black t-main mt-1" id="billsPerPersonHero">0 <span class="text-sm font-semibold t-accent">฿/คน</span></div>
+              <div id="billsTotalSub" class="text-[11px] t-muted mt-0.5">รวมทั้งบ้าน 0 ฿ • หาร 4 คน</div>
+            </div>
+            <div class="flex flex-col items-end gap-1.5">
+              <button id="editBillsBtn" type="button" class="text-[10px] font-bold px-2.5 py-1 rounded-full active:scale-95 transition" style="background: var(--accent-soft); color: var(--accent);">✏️ ตั้งยอดบิล</button>
+              <button id="openPaySheetBtn" type="button" class="btn-accent text-[10px] font-bold px-2.5 py-1 rounded-full">🧾 แนบสลิป OCR</button>
+            </div>
+          </div>
+
+          <button id="toggleBillBreakdownBtn" type="button" class="w-full apple-sub py-2 px-3 rounded-xl text-xs font-bold t-main flex items-center justify-between active:scale-[0.98] transition">
+            <span>ดูรายละเอียดบิล (4 รายการ)</span>
+            <span id="billBreakdownArrow" class="transition-transform">▾</span>
+          </button>
+
+          <div id="billBreakdownList" class="hidden grid grid-cols-2 gap-2 pt-1"></div>
         </div>
-        <div id="homeWeeklyContent" class="text-muted" style="font-size: 13px;">กำลังคำนวณยอดรายสัปดาห์...</div>
+
+        <div class="glass-card p-3 flex flex-wrap items-center justify-between gap-2">
+          <span class="text-[11px] font-bold t-muted">สีสถานะ 4 หมวด:</span>
+          <div id="billsLegendRow" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <div class="space-y-2.5">
+          <div class="px-1 flex items-center justify-between">
+            <span class="text-xs font-bold t-muted">👥 สถานะรายบุคคล (แตะจุดสีเพื่อสลับจ่ายแล้ว/ค้าง)</span>
+            <span class="text-[10px] t-muted">✓ = จ่ายแล้ว</span>
+          </div>
+          <div id="billsMembersList" class="space-y-2.5"></div>
+        </div>
       </section>
 
-      <!-- Quick Summary Cards (Bills & Fuel) -->
-      <section id="homeQuickSummary" class="glass-card">
-        <div class="card-header">
-          <h2 class="card-title">📌 สรุปยอดเดือนนี้</h2>
-          <span id="homeSettlementHint" class="pill-badge">ซิงก์เรียลไทม์</span>
+      <!-- ==================== TAB 3: กองกลาง (SHARED FUND) ==================== -->
+      <section id="view-fund" class="hidden space-y-4 stagger-in">
+        <div class="grid grid-cols-3 gap-2.5">
+          <div class="glass-card p-3 text-center space-y-0.5">
+            <div class="text-[10px] font-semibold t-muted">🏦 กองกลาง</div>
+            <div id="kpiBankCash" class="text-base font-black t-main">0 ฿</div>
+          </div>
+          <div class="glass-card p-3 text-center space-y-0.5">
+            <div class="text-[10px] font-semibold t-danger">🛒 สำรองจ่าย</div>
+            <div id="kpiOwedBack" class="text-base font-black t-danger">0 ฿</div>
+          </div>
+          <div class="glass-card p-3 text-center space-y-0.5">
+            <div class="text-[10px] font-semibold t-success">⚖️ รอเคลียร์</div>
+            <div id="kpiUsableCash" class="text-base font-black t-success">0 ฿</div>
+          </div>
         </div>
-        <div id="homeSummaryContent" class="text-muted" style="font-size: 13px;">กำลังโหลดสรุปยอด...</div>
+
+        <!-- 3-Way Segmented Control: Weekly FIRST, Settlement SECOND, History THIRD -->
+        <div class="seg-3">
+          <div id="fundSegPill" class="seg-3-pill"></div>
+          <button id="fundTab-weekly" data-fund-tab="weekly" type="button" class="seg-btn truncate" style="color: var(--accent-text); font-size: 11px;">📅 ยอดรายสัปดาห์</button>
+          <button id="fundTab-settle" data-fund-tab="settle" type="button" class="seg-btn t-muted truncate" style="font-size: 11px;">⚖️ เคลียร์ยอด</button>
+          <button id="fundTab-history" data-fund-tab="history" type="button" class="seg-btn t-muted truncate" style="font-size: 11px;">📋 ประวัติ &amp; กราฟ</button>
+        </div>
+
+        <div id="fundView-weekly" class="space-y-3"></div>
+        <div id="fundView-settle" class="hidden space-y-3"></div>
+        <div id="fundView-history" class="hidden space-y-3">
+          <div class="glass-card p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold t-main">📊 สัดส่วนยอดเดือนนี้</span>
+              <span id="fundDonutTotal" class="text-xs font-black t-accent">0 ฿</span>
+            </div>
+            <div class="relative h-44 w-full flex items-center justify-center">
+              <canvas id="fundDonutCanvas"></canvas>
+            </div>
+          </div>
+          <div class="glass-card p-4 space-y-2.5">
+            <div class="text-xs font-bold t-main">📋 รายการสำรองจ่าย &amp; เคลียร์ยอด</div>
+            <div id="fundHistoryList" class="space-y-2"></div>
+          </div>
+        </div>
       </section>
+
+      <!-- ==================== TAB 4: น้ำมัน (WEEKLY FUEL) ==================== -->
+      <section id="view-fuel" class="hidden space-y-4 stagger-in">
+        <div id="fuelMainCard" class="hero-card p-5 space-y-4"></div>
+        <div class="space-y-2.5">
+          <div class="px-1 flex items-center justify-between">
+            <span class="text-xs font-bold t-muted">👥 แตะชื่อสมาชิกเพื่อเปิด/ปิดผู้ร่วมหาร</span>
+            <span id="fuelPerPersonBadge" class="text-[11px] font-bold t-accent">0 ฿ / คน</span>
+          </div>
+          <div id="fuelMembersGrid" class="grid grid-cols-2 gap-2.5"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 5: เพิ่มเติม (MORE) ==================== -->
+      <section id="view-more" class="hidden space-y-4 stagger-in">
+        <div class="px-1 text-xs font-bold t-muted">⚙️ เครื่องมือ, Cosmetic &amp; ตั้งค่า</div>
+
+        <div class="glass-card overflow-hidden divide-y" style="border-color: var(--card-border);">
+          <button id="moreRoutineBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">📅</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">ตั้งค่าเวร &amp; กิจวัตรประจำบ้าน</div>
+                <div id="moreRoutineSub" class="text-[11px] t-muted">กำหนดวันแจ้งเตือนและเรียงลำดับคิวคนทำ</div>
+              </div>
+            </div>
+            <span class="t-muted text-lg">›</span>
+          </button>
+
+          <button id="moreAchBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🏆</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">ความสำเร็จ &amp; รางวัล (Achievements)</div>
+                <div id="moreAchSub" class="text-[11px] t-muted">ปลดล็อกกรอบอวตารและเอฟเฟกต์พิเศษ</div>
+              </div>
+            </div>
+            <span class="t-muted text-lg">›</span>
+          </button>
+
+          <button id="moreStudioBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🎨</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">Cosmetic Studio (16 ธีม • Light/Dark • Glass)</div>
+                <div id="moreThemeSub" class="text-[11px] t-muted">Deep Ocean • Dark Mode • Liquid Glass</div>
+              </div>
+            </div>
+            <span class="t-muted text-lg">›</span>
+          </button>
+
+          <button id="moreIdentityBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">👤</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">สลับโปรไฟล์สมาชิก ("คุณคือใคร?")</div>
+                <div id="moreMemberSub" class="text-[11px] t-muted">จำตัวตนแยกตามอุปกรณ์เครื่องนี้</div>
+              </div>
+            </div>
+            <span class="t-muted text-lg">›</span>
+          </button>
+
+          <div class="p-3.5 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🔊</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">เสียง Micro-Sound &amp; สั่น Haptic</div>
+                <div class="text-[11px] t-muted">เสียงสัมผัสสไตล์ Apple (Web Audio API)</div>
+              </div>
+            </div>
+            <button id="moreSoundBtn" type="button" class="btn-accent px-3 py-1 rounded-full text-[11px] font-bold">เปิดอยู่</button>
+          </div>
+
+          <div class="p-3.5 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🔋</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">โหมดประหยัดพลังงาน (Lite Mode)</div>
+                <div class="text-[11px] t-muted">ปิด Canvas พื้นหลัง &amp; ลด Blur บนเครื่องสเปกเบา</div>
+              </div>
+            </div>
+            <button id="moreLiteBtn" type="button" class="apple-sub px-3 py-1 rounded-full text-[11px] font-bold t-muted">ปิดอยู่</button>
+          </div>
+
+          <button id="moreSplashBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🚀</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">เล่นหน้าโหลด Splash Screen อีกรอบ</div>
+                <div class="text-[11px] t-muted">โลโก้และสีเปลี่ยนตามธีม &amp; โหมดปัจจุบัน</div>
+              </div>
+            </div>
+            <span class="t-muted text-lg">›</span>
+          </button>
+
+          <button id="moreTourBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🧭</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">คู่มือแนะนำ (Spotlight Tour)</div>
+                <div class="text-[11px] t-muted">ชี้ตำแหน่งแต่ละส่วนแบบใสคมชัดไม่เบลอ</div>
+              </div>
+            </div>
+            <span class="t-muted text-lg">›</span>
+          </button>
+        </div>
+
+        <!-- PWA Install Guide -->
+        <div class="hero-card p-4 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="text-lg">📱</span>
+              <span class="text-xs font-bold t-main">ติดตั้งเป็นแอปบนหน้าจอโฮม (PWA)</span>
+            </div>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full" style="background: var(--accent-soft); color: var(--accent);">เต็มจอไร้แถบ URL</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-[10px]">
+            <div class="apple-sub p-2.5 rounded-2xl space-y-1">
+              <div class="font-bold t-accent">🍎 iOS (Safari)</div>
+              <div class="t-muted leading-relaxed">แตะปุ่ม <strong>แชร์ (⬆️)</strong> → เลือก <strong>"เพิ่มไปยังหน้าจอโฮม"</strong></div>
+            </div>
+            <div class="apple-sub p-2.5 rounded-2xl space-y-1">
+              <div class="font-bold t-success">🤖 Android (Chrome)</div>
+              <div class="t-muted leading-relaxed">แตะเมนู <strong>จุด 3 จุด (⋮)</strong> → เลือก <strong>"ติดตั้งแอป"</strong></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
     </main>
 
-    <!-- ==================================================================
-         TAB 2: บิลบ้าน (4 Categories + Status Dots + Slip/OCR)
-         ================================================================== -->
-    <section id="tab-bills" class="page-view">
-      <div class="glass-card">
-        <div class="card-header">
-          <h2 class="card-title">🧾 บิลค่าบ้านประจำเดือน</h2>
-          <button id="editBillsBtn" class="pill-badge accent" type="button">✏️ ตั้งยอดบิล</button>
-        </div>
-
-        <!-- Legend of 4 Category Dots -->
-        <div class="flex-between" style="flex-wrap: wrap; gap: 8px; font-size: 11.5px;" class="text-muted mb-2">
-          <span><span class="bill-dot paid rent" style="display:inline-grid;width:10px;height:10px;margin-right:4px;"></span>ค่าเช่า</span>
-          <span><span class="bill-dot paid water" style="display:inline-grid;width:10px;height:10px;margin-right:4px;"></span>ค่าน้ำ</span>
-          <span><span class="bill-dot paid electric" style="display:inline-grid;width:10px;height:10px;margin-right:4px;"></span>ค่าไฟ</span>
-          <span><span class="bill-dot paid internet" style="display:inline-grid;width:10px;height:10px;margin-right:4px;"></span>ค่าเน็ต</span>
-        </div>
-
-        <div id="billsBreakdownBox"></div>
+    <!-- ================= FLOATING BOTTOM NAVIGATION DOCK ================= -->
+    <nav id="bottomDockWrap" class="fixed bottom-3 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[424px] z-40">
+      <div id="bottomDock" class="apple-glass border rounded-[26px] px-1.5 py-1.5 grid grid-cols-5 gap-1 shadow-2xl">
+        <button id="dock-home" data-tab="home" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
+          <span class="text-lg leading-none">🏠</span>
+          <span class="text-[10px] font-bold mt-1">หน้าหลัก</span>
+        </button>
+        <button id="dock-bills" data-tab="bills" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
+          <span class="text-lg leading-none">🧾</span>
+          <span class="text-[10px] font-bold mt-1">บิลบ้าน</span>
+        </button>
+        <button id="dock-fund" data-tab="fund" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
+          <span class="text-lg leading-none">💎</span>
+          <span class="text-[10px] font-bold mt-1">กองกลาง</span>
+        </button>
+        <button id="dock-fuel" data-tab="fuel" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
+          <span class="text-lg leading-none">⛽</span>
+          <span class="text-[10px] font-bold mt-1">น้ำมัน</span>
+        </button>
+        <button id="dock-more" data-tab="more" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
+          <span class="text-lg leading-none">⚙️</span>
+          <span class="text-[10px] font-bold mt-1">เพิ่มเติม</span>
+        </button>
       </div>
-
-      <div class="glass-card">
-        <div class="card-header">
-          <h2 class="card-title">👥 สถานะการจ่ายรายบุคคล</h2>
-          <button id="openPaySheetBtn" class="btn-secondary" type="button">🧾 แนบสลิป / จ่าย</button>
-        </div>
-        <div id="memberBillsList"></div>
-      </div>
-    </section>
-
-    <!-- ==================================================================
-         TAB 3: กองกลาง (Weekly Fund First -> Settlement -> History/Chart)
-         ================================================================== -->
-    <section id="tab-fund" class="page-view">
-      <div class="segmented" role="tablist">
-        <button class="seg-btn active" data-fund-tab="weekly" type="button">📅 ยอดรายสัปดาห์</button>
-        <button class="seg-btn" data-fund-tab="settle" type="button">⚖️ เคลียร์ยอด</button>
-        <button class="seg-btn" data-fund-tab="history" type="button">📋 ประวัติ</button>
-      </div>
-
-      <div id="fundSubContent" class="glass-card">
-        <div class="text-muted" style="font-size: 13px;">กำลังโหลดข้อมูลกองกลาง...</div>
-      </div>
-    </section>
-
-    <!-- ==================================================================
-         TAB 4: น้ำมัน (Fuel Tank + Wave + Participant Split)
-         ================================================================== -->
-    <section id="tab-fuel" class="page-view">
-      <div class="glass-card">
-        <div class="card-header">
-          <h2 class="card-title">⛽ หารค่าน้ำมัน &amp; ถังน้ำมัน</h2>
-          <button id="editFuelBtn" class="pill-badge accent" type="button">✏️ กรอกยอด</button>
-        </div>
-
-        <div class="fuel-tank-wrap mb-2">
-          <div id="fuelLiquid" class="fuel-liquid" style="height: 50%;">
-            <div class="fuel-wave"></div>
-          </div>
-          <div class="fuel-overlay-info">
-            <div class="flex-between">
-              <span id="fuelStatusBadge" class="pill-badge">รอเติมน้ำมัน</span>
-              <span id="fuelPercentText" class="pill-badge">50%</span>
-            </div>
-            <div>
-              <div id="fuelTotalText" class="big-num">0.00 ฿</div>
-              <div id="fuelPerHeadText" class="text-muted" style="font-size: 12.5px;">หารเฉลี่ย 0.00 ฿ / คน</div>
-            </div>
-          </div>
-        </div>
-
-        <div id="fuelParticipantsBox" class="mt-2"></div>
-        <button id="confirmFuelBtn" class="btn-primary mt-3" type="button">✨ ยืนยันเติมน้ำมันเสร็จสิ้น</button>
-      </div>
-    </section>
-
-    <!-- ==================================================================
-         TAB 5: เพิ่มเติม (Achievements, PWA, Lite Mode, Duty Settings)
-         ================================================================== -->
-    <section id="tab-more" class="page-view">
-      <div class="glass-card">
-        <div class="card-header">
-          <h2 class="card-title">🏆 รางวัล &amp; ความสำเร็จ (Achievements)</h2>
-          <span id="achCountBadge" class="pill-badge accent">0 / 5</span>
-        </div>
-        <div id="achievementsBox"></div>
-      </div>
-
-      <div class="glass-card">
-        <h2 class="card-title mb-2">⚙️ ตั้งค่าระบบ &amp; อุปกรณ์</h2>
-        <div class="member-row">
-          <div>
-            <div style="font-weight: 700; font-size: 13.5px;">🔋 โหมดประหยัดพลังงาน (Lite Mode)</div>
-            <div class="text-muted" style="font-size: 12px;">ลดแอนิเมชันและเบลอ เพื่อประหยัดแบตมือถือ</div>
-          </div>
-          <button id="liteModeToggleBtn" class="btn-secondary" type="button">ปิดอยู่</button>
-        </div>
-
-        <div class="member-row">
-          <div>
-            <div style="font-weight: 700; font-size: 13.5px;">📅 ตั้งค่าเวร &amp; กิจวัตรประจำบ้าน</div>
-            <div class="text-muted" style="font-size: 12px;">กำหนดวันแจ้งเตือน และเรียงลำดับคิวคนทำ</div>
-          </div>
-          <button id="moreDutyBtn" class="btn-secondary" type="button">เปิดตั้งค่า</button>
-        </div>
-
-        <div class="member-row">
-          <div>
-            <div style="font-weight: 700; font-size: 13.5px;">📲 ติดตั้งเป็นแอป (PWA) &amp; Splash</div>
-            <div class="text-muted" style="font-size: 12px;">วิธีเพิ่มลงหน้าจอโฮม และดูหน้าโหลดซ้ำ</div>
-          </div>
-          <button id="morePwaBtn" class="btn-secondary" type="button">ดูวิธี</button>
-        </div>
-      </div>
-    </section>
-
+    </nav>
   </div>
 
-  <!-- Bottom Navigation Bar (5 Tabs) -->
-  <nav class="bottom-nav" aria-label="เมนูหลัก">
-    <button class="nav-item active" data-tab="tab-home" type="button">
-      <span class="nav-icon">🏠</span>
-      <span>หน้าหลัก</span>
-    </button>
-    <button class="nav-item" data-tab="tab-bills" type="button">
-      <span class="nav-icon">🧾</span>
-      <span>บิลบ้าน</span>
-    </button>
-    <button class="nav-item" data-tab="tab-fund" type="button">
-      <span class="nav-icon">💎</span>
-      <span>กองกลาง</span>
-    </button>
-    <button class="nav-item" data-tab="tab-fuel" type="button">
-      <span class="nav-icon">⛽</span>
-      <span>น้ำมัน</span>
-    </button>
-    <button class="nav-item" data-tab="tab-more" type="button">
-      <span class="nav-icon">⚙️</span>
-      <span>เพิ่มเติม</span>
-    </button>
-  </nav>
+  <!-- ============================================================
+       MODALS & APPLE BOTTOM SHEETS
+       ============================================================ -->
 
-  <!-- Reusable Bottom Sheet Modal -->
-  <div id="sheetBackdrop" class="sheet-backdrop" role="dialog" aria-modal="true">
-    <div class="sheet-panel">
-      <div class="sheet-grabber"></div>
-      <div class="flex-between mb-2">
-        <h3 id="sheetTitle" style="margin: 0; font-size: 17px; font-weight: 800;">รายละเอียด</h3>
-        <button id="closeSheetBtn" class="icon-btn" type="button" aria-label="ปิด">✕</button>
+  <!-- 1) IDENTITY MODAL ("คุณคือใคร?") — เด้งถามตอนเข้าเครื่องนี้ครั้งแรก -->
+  <div id="identityModal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-[85] hidden flex items-center justify-center p-4">
+    <div class="glass-card w-full max-w-sm p-5 space-y-4 animate-sheet" style="background: var(--card-solid) !important;">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <h3 id="identityTitle" class="text-base font-extrabold t-main">👋 คุณคือใครในบ้านพัก?</h3>
+          <p id="identityDesc" class="text-[11px] t-muted mt-0.5">เลือกชื่อของคุณ ระบบจะจำไว้สำหรับอุปกรณ์เครื่องนี้โดยอัตโนมัติ (เปลี่ยนภายหลังได้)</p>
+        </div>
+        <button id="identityCloseBtn" type="button" class="apple-sub w-8 h-8 rounded-full t-muted text-sm flex items-center justify-center flex-shrink-0">✕</button>
       </div>
-      <div id="sheetBody"></div>
+      <div id="identityList" class="grid grid-cols-2 gap-2.5"></div>
     </div>
   </div>
 
-  <!-- Core Scripts (Loaded in order in Steps 3-5) -->
-  <script type="module" src="./js/firebase.js"></script>
-  <script type="module" src="./js/fx-canvas.js"></script>
-  <script type="module" src="./js/finance.js"></script>
-  <script type="module" src="./js/ocr-qr.js"></script>
+  <!-- 2) REUSABLE APPLE BOTTOM SHEET (Cosmetic Studio, Duty Settings, OCR, QR, Edit Bills/Fuel, Achievements) -->
+  <div id="sheetBackdrop" class="fixed inset-0 bg-black/68 z-[70] hidden flex items-end justify-center">
+    <div class="glass-card w-full max-w-md rounded-b-none rounded-t-[28px] p-5 space-y-3.5 animate-sheet max-h-[89vh] flex flex-col" style="background: var(--card-solid) !important;">
+      <div class="w-10 h-1 rounded-full mx-auto -mt-1 opacity-30 flex-shrink-0" style="background: var(--text-sub);"></div>
+      <div class="flex items-center justify-between gap-2 flex-shrink-0">
+        <div class="min-w-0">
+          <h3 id="sheetTitle" class="text-base font-extrabold t-main truncate">ตั้งค่า</h3>
+          <p id="sheetSubtitle" class="text-[11px] t-muted truncate hidden"></p>
+        </div>
+        <button id="closeSheetBtn" type="button" class="apple-sub w-8 h-8 rounded-full t-muted text-sm flex items-center justify-center flex-shrink-0">✕</button>
+      </div>
+      <div id="sheetBody" class="space-y-3 overflow-y-auto no-scrollbar pb-4 flex-1"></div>
+    </div>
+  </div>
+
+  <!-- 3) SPOTLIGHT ONBOARDING TOUR -->
+  <div id="tourOverlay" class="fixed inset-0 z-[79] hidden pointer-events-auto">
+    <div id="tourCutout"></div>
+    <div id="tourCardFloating" class="glass-card p-4 space-y-3 shadow-2xl" style="background: var(--card-solid) !important; border: 1.5px solid var(--accent) !important;">
+      <div class="flex items-center justify-between">
+        <span id="tourStepBadge" class="text-[10px] font-bold px-2.5 py-0.5 rounded-full" style="background: var(--accent-soft); color: var(--accent);">ขั้นตอน 1 / 4</span>
+        <button id="tourSkipBtn" type="button" class="text-xs t-muted font-bold">ข้าม</button>
+      </div>
+      <div>
+        <h4 id="tourTitle" class="text-sm font-extrabold t-main"></h4>
+        <p id="tourDesc" class="text-xs t-muted mt-1 leading-relaxed"></p>
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <button id="tourPrevBtn" type="button" class="apple-sub px-3.5 py-2 rounded-xl text-xs font-bold t-main">ย้อนกลับ</button>
+        <button id="tourNextBtn" type="button" class="btn-accent px-4 py-2 rounded-xl text-xs font-bold">ถัดไป ›</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>
