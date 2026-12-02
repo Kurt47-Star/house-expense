@@ -29,7 +29,7 @@ const firebaseConfig = {
 export const IMGBB_API_KEY = "YOUR_IMGBB_API_KEY";
 
 // ใส่เบอร์พร้อมเพย์ของคนรับเงินกองกลาง/ค่าบ้าน (สำหรับสร้าง QR ฝังยอดเงิน)
-export const HOUSE_PROMPTPAY_ID = "08XXXXXXXX";
+export const HOUSE_PROMPTPAY_ID = "0927472328";
 
 // ==========================================
 // 2. รายชื่อสมาชิกในบ้าน (แก้ไขชื่อ/อิโมจิได้)
