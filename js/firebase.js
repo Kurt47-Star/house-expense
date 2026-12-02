@@ -1,4 +1,4 @@
-// js/firebase.js
+// js/firebase.js — Firebase Realtime Database Adapter + Backward-Compatible House Data Mapping
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getDatabase,
@@ -8,146 +8,248 @@ import {
   update
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
-// ==========================================
-// 1. ใส่ค่า Firebase Config ของโปรเจกต์หมอตรงนี้
-// (คัดลอกจาก Firebase Console -> Project Settings)
-// ==========================================
-// For Firebase JS SDK v7.20.0 and later, measurementId is optional
-const firebaseConfig = {
-  apiKey: "AIzaSyDlnYdFNfQGkKZ71EaQn2RDI_SRqEHsxpg",
-  authDomain: "house-trak-su.firebaseapp.com",
+// ==========================================================================
+// 1. CONFIGURATION KEYS (ใส่ค่าของบ้านพักให้ครบ)
+// ==========================================================================
+export const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_AUTH_DOMAIN",
   databaseURL: "https://house-trak-su-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "house-trak-su",
-  storageBucket: "house-trak-su.firebasestorage.app",
-  messagingSenderId: "88981883976",
-  appId: "1:88981883976:web:8a0d34417768fcc014dc7d",
-  measurementId: "G-Q4ERD2YLNG"
+  projectId: "YOUR_PROJECT_ID",
+  storageBucket: "YOUR_STORAGE_BUCKET",
+  messagingSenderId: "YOUR_MESSAGING_SENDER_ID",
+  appId: "YOUR_APP_ID"
 };
 
-// ใส่ ImgBB API Key สำหรับอัปโหลดสลิป (สมัครฟรีที่ api.imgbb.com)
 export const IMGBB_API_KEY = "bd7dc05ae26eb1197566f5afe786bff8";
+export const HOUSE_PROMPTPAY_ID = "08XXXXXXXX";
 
-// ใส่เบอร์พร้อมเพย์ของคนรับเงินกองกลาง/ค่าบ้าน (สำหรับสร้าง QR ฝังยอดเงิน)
-export const HOUSE_PROMPTPAY_ID = "0927472328";
-
-// ==========================================
-// 2. รายชื่อสมาชิกในบ้าน (แก้ไขชื่อ/อิโมจิได้)
-// ==========================================
+// ==========================================================================
+// 2. MEMBERS & DEFAULT DATA
+// ==========================================================================
 export const MEMBERS = [
-  { id: "m1", name: "ช็อกเกอร์", emoji: "⚡", role: "admin" },
-  { id: "m2", name: "น้องฟ้าคนงาม", emoji: "✨", role: "member" },
-  { id: "m3", name: "แพรวา", emoji: "🐨", role: "member" },
-  { id: "m4", name: "เกอร์", emoji: "🔋", role: "member" }
+  { id: "chocker", name: "ช็อกเกอร์", emoji: "⚡" },
+  { id: "fah", name: "น้องฟ้าคนงาม", emoji: "✨" },
+  { id: "praewa", name: "แพรวา", emoji: "🐨" },
+  { id: "ger", name: "เกอร์", emoji: "🔋" }
 ];
 
-// ==========================================
-// 3. เริ่มต้นการเชื่อมต่อ Firestore
-// ==========================================
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app);
+export const DEFAULT_ROUTINES = [
+  {
+    id: "r_trash",
+    title: "เอาขยะออกไปทิ้ง",
+    icon: "🗑️",
+    dayOfWeek: 2, // อังคาร
+    queue: ["praewa", "ger", "chocker", "fah"],
+    currentIndex: 0,
+    doneThisWeek: false
+  },
+  {
+    id: "r_water",
+    title: "เช็กน้ำดื่มส่วนกลาง",
+    icon: "💧",
+    dayOfWeek: 5, // ศุกร์
+    queue: ["chocker", "fah", "praewa", "ger"],
+    currentIndex: 0,
+    doneThisWeek: false
+  }
+];
 
-// สร้างโครงสร้างข้อมูลเริ่มต้นสำหรับแต่ละเดือน (เช่น "2026-12")
 export function createDefaultMonthData(monthKey) {
-  const memberBills = {};
-  const weeklyFund = { w1: {}, w2: {}, w3: {}, w4: {} };
-  const fuelParticipants = {};
-
-  MEMBERS.forEach(m => {
-    memberBills[m.id] = { rent: false, water: false, electric: false, internet: false };
-    weeklyFund.w1[m.id] = false;
-    weeklyFund.w2[m.id] = false;
-    weeklyFund.w3[m.id] = false;
-    weeklyFund.w4[m.id] = false;
-    fuelParticipants[m.id] = true;
-  });
-
   return {
     monthKey,
     bills: {
-      rent: 0,       // ค่าเช่าบ้านรวม
-      water: 0,      // ค่าน้ำรวม
-      electric: 0,   // ค่าไฟรวม
-      internet: 0,   // ค่าเน็ตรวม
-      carryOverNet: 0 // ค่าเน็ตทบยอด (ถ้ามี)
+      rent: 0,
+      water: 0,
+      electric: 0,
+      internet: 0
     },
-    memberBills,     // สถานะจ่ายบิลรายหมวดของแต่ละคน
-    weeklyTargetPerPerson: 150, // เป้าโอนกองกลางต่อสัปดาห์/คน
-    weeklyFund,      // สถานะโอนกองกลาง 4 สัปดาห์
-    advances: [],    // รายการสำรองจ่ายส่วนตัว { id, memberId, title, amount, date, slipUrl }
-    settlements: [], // รายการโอนคืน/เคลียร์ยอด { id, fromId, toId, amount, method, date }
+    memberBills: {
+      chocker: { rent: false, water: false, electric: false, internet: false },
+      fah: { rent: false, water: false, electric: false, internet: false },
+      praewa: { rent: false, water: false, electric: false, internet: false },
+      ger: { rent: false, water: false, electric: false, internet: false }
+    },
+    weeklyTargetPerPerson: 150,
+    weeklyFund: {
+      w1: {},
+      w2: {},
+      w3: {},
+      w4: {}
+    },
     fuel: {
       totalCost: 0,
-      participants: fuelParticipants,
+      participants: {
+        chocker: true,
+        fah: true,
+        praewa: true,
+        ger: true
+      },
       isFilled: false
     },
-    slipHashes: []   // เก็บลายนิ้วมือสลิป (ยอด+วันเวลา) กันอัปสลิปซ้ำ
+    advances: [],
+    settlements: [],
+    slipHashes: []
   };
 }
 
-// ข้อมูลส่วนกลางของบ้าน (เวรประจำบ้าน & สถิติปลดล็อก Achievement)
-export function createDefaultHouseGlobal() {
+export function createDefaultGlobalData() {
   return {
-    routines: [
-      {
-        id: "r_water",
-        title: "เอาถังน้ำมาเปลี่ยน / ตั้งขวดน้ำ",
-        icon: "💧",
-        dayOfWeek: 3, // 0=อา, 1=จ, 2=อ, 3=พ, 4=พฤ, 5=ศ, 6=ส
-        queue: ["m1", "m2", "m3", "m4"],
-        currentIndex: 0,
-        doneThisWeek: false
-      },
-      {
-        id: "r_trash",
-        title: "เอาขยะออกไปทิ้ง",
-        icon: "🗑️",
-        dayOfWeek: 2,
-        queue: ["m3", "m4", "m1", "m2"],
-        currentIndex: 0,
-        doneThisWeek: false
-      }
-    ],
+    routines: DEFAULT_ROUTINES,
     stats: {
-      // เก็บสถิติสะสมรายคนเพื่อปลดล็อก Achievement อัตโนมัติ
-      m1: { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 },
-      m2: { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 },
-      m3: { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 },
-      m4: { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 }
+      chocker: { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 },
+      fah: { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 },
+      praewa: { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 },
+      ger: { fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0 }
     }
   };
 }
 
-// ==========================================
-// 4. ฟังก์ชัน Sync ข้อมูล Real-time
-// ==========================================
-export async function subscribeMonthData(monthKey, callback) {
-  const ref = doc(db, "house_months", monthKey);
-  const snap = await getDoc(ref);
-  if (!snap.exists()) {
-    await setDoc(ref, createDefaultMonthData(monthKey));
-  }
-  return onSnapshot(ref, (docSnap) => {
-    if (docSnap.exists()) callback(docSnap.data());
-  });
+// ==========================================================================
+// 3. INITIALIZE REALTIME DATABASE & LEGACY DATA NORMALIZER
+// ==========================================================================
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+
+// แปลงข้อมูลจากโครงสร้างเดิม (ทั้งแบบใหม่และแบบเก่าใน Realtime Database) ให้เข้ากันได้อัตโนมัติ
+function normalizeMonthPayload(monthKey, raw) {
+  const base = createDefaultMonthData(monthKey);
+  if (!raw || typeof raw !== "object") return base;
+
+  const src = raw.months?.[monthKey] || raw[monthKey] || raw;
+  const legacyBills = src.bills || {};
+
+  return {
+    ...base,
+    ...src,
+    bills: {
+      rent: Number(legacyBills.rent ?? legacyBills.room ?? base.bills.rent) || 0,
+      water: Number(legacyBills.water ?? base.bills.water) || 0,
+      electric: Number(legacyBills.electric ?? legacyBills.elec ?? legacyBills.power ?? base.bills.electric) || 0,
+      internet: Number(legacyBills.internet ?? legacyBills.wifi ?? legacyBills.net ?? base.bills.internet) || 0
+    },
+    memberBills: {
+      ...base.memberBills,
+      ...(src.memberBills || {})
+    },
+    weeklyTargetPerPerson: Number(src.weeklyTargetPerPerson ?? src.weeklyRate ?? base.weeklyTargetPerPerson) || 150,
+    weeklyFund: {
+      ...base.weeklyFund,
+      ...(src.weeklyFund || src.fund || {})
+    },
+    fuel: {
+      ...base.fuel,
+      ...(src.fuel || src.gas || {})
+    },
+    advances: Array.isArray(src.advances) ? src.advances : [],
+    settlements: Array.isArray(src.settlements) ? src.settlements : [],
+    slipHashes: Array.isArray(src.slipHashes) ? src.slipHashes : []
+  };
 }
 
-export async function subscribeHouseGlobal(callback) {
-  const ref = doc(db, "house_settings", "global");
-  const snap = await getDoc(ref);
-  if (!snap.exists()) {
-    await setDoc(ref, createDefaultHouseGlobal());
-  }
-  return onSnapshot(ref, (docSnap) => {
-    if (docSnap.exists()) callback(docSnap.data());
+function normalizeGlobalPayload(raw) {
+  const base = createDefaultGlobalData();
+  if (!raw || typeof raw !== "object") return base;
+
+  const rawRoutines = Array.isArray(raw.routines)
+    ? raw.routines
+    : Array.isArray(raw.settings?.routines)
+    ? raw.settings.routines
+    : base.routines;
+
+  const normalizedRoutines = rawRoutines.map((r, i) => ({
+    id: r.id || `r_${i + 1}`,
+    title: r.title || r.name || "เวรประจำบ้าน",
+    icon: r.icon || "📌",
+    dayOfWeek: Number.isInteger(r.dayOfWeek) ? r.dayOfWeek : 0,
+    queue: Array.isArray(r.queue) && r.queue.length > 0 ? r.queue : MEMBERS.map((m) => m.id),
+    currentIndex: Number(r.currentIndex) || 0,
+    doneThisWeek: Boolean(r.doneThisWeek ?? r.done)
+  }));
+
+  return {
+    routines: normalizedRoutines,
+    stats: {
+      ...base.stats,
+      ...(raw.stats || {})
+    }
+  };
+}
+
+// ==========================================================================
+// 4. REALTIME SUBSCRIPTIONS & UPDATES
+// ==========================================================================
+export async function subscribeMonthData(monthKey, onChange) {
+  const monthRef = ref(db, `house_months/${monthKey}`);
+  const rootRef = ref(db, "/");
+
+  let latestMonthNode = null;
+  let latestRootNode = null;
+
+  const emitCombined = () => {
+    const mergedSource = latestMonthNode || latestRootNode || {};
+    onChange(normalizeMonthPayload(monthKey, mergedSource));
+  };
+
+  const unsubMonth = onValue(monthRef, (snap) => {
+    latestMonthNode = snap.exists() ? snap.val() : null;
+    emitCombined();
   });
+
+  const unsubRoot = onValue(rootRef, (snap) => {
+    latestRootNode = snap.exists() ? snap.val() : null;
+    if (!latestMonthNode) emitCombined();
+  });
+
+  return () => {
+    unsubMonth();
+    unsubRoot();
+  };
+}
+
+export async function subscribeHouseGlobal(onChange) {
+  const settingsRef = ref(db, "house_settings");
+  const rootRef = ref(db, "/");
+
+  let latestSettings = null;
+  let latestRoot = null;
+
+  const emitCombined = () => {
+    const source = {
+      ...(latestRoot || {}),
+      ...(latestSettings || {}),
+      routines: latestSettings?.routines || latestRoot?.routines || DEFAULT_ROUTINES
+    };
+    onChange(normalizeGlobalPayload(source));
+  };
+
+  const unsubSettings = onValue(settingsRef, (snap) => {
+    latestSettings = snap.exists() ? snap.val() : null;
+    emitCombined();
+  });
+
+  const unsubRoot = onValue(rootRef, (snap) => {
+    latestRoot = snap.exists() ? snap.val() : null;
+    emitCombined();
+  });
+
+  return () => {
+    unsubSettings();
+    unsubRoot();
+  };
 }
 
 export async function updateMonthField(monthKey, partialData) {
-  const ref = doc(db, "house_months", monthKey);
-  await updateDoc(ref, partialData);
+  const targetRef = ref(db, `house_months/${monthKey}`);
+  await update(targetRef, partialData);
 }
 
 export async function updateGlobalField(partialData) {
-  const ref = doc(db, "house_settings", "global");
-  await updateDoc(ref, partialData);
+  const targetRef = ref(db, "house_settings");
+  await update(targetRef, partialData);
+}
+
+export async function seedMonthIfEmpty(monthKey) {
+  const targetRef = ref(db, `house_months/${monthKey}`);
+  await set(targetRef, createDefaultMonthData(monthKey));
 }
