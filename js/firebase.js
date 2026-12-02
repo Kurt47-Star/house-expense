@@ -26,7 +26,7 @@ const firebaseConfig = {
 };
 
 // ใส่ ImgBB API Key สำหรับอัปโหลดสลิป (สมัครฟรีที่ api.imgbb.com)
-export const IMGBB_API_KEY = "YOUR_IMGBB_API_KEY";
+export const IMGBB_API_KEY = "bd7dc05ae26eb1197566f5afe786bff8";
 
 // ใส่เบอร์พร้อมเพย์ของคนรับเงินกองกลาง/ค่าบ้าน (สำหรับสร้าง QR ฝังยอดเงิน)
 export const HOUSE_PROMPTPAY_ID = "0927472328";
