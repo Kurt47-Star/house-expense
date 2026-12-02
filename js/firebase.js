@@ -22,7 +22,7 @@ export const firebaseConfig = {
 };
 
 export const IMGBB_API_KEY = "bd7dc05ae26eb1197566f5afe786bff8";
-export const HOUSE_PROMPTPAY_ID = "08XXXXXXXX";
+export const HOUSE_PROMPTPAY_ID = "0927472328";
 
 // ==========================================================================
 // 2. MEMBERS (ใช้รหัส ID จริงจาก Realtime Database เดิม)
