@@ -1,4 +1,4 @@
-// js/app.js — Ultimate Edition UI + Rarity Cosmetic Lock + Demo Slip Flow + Deposit-Driven Fund
+// js/app.js — Ultimate Edition UI + Per-Theme Missions + Delete Transaction + Deposit-Driven Fund
 import {
   MEMBERS,
   subscribeMonthData,
@@ -36,7 +36,7 @@ import {
 } from "./fx-canvas.js";
 
 // ==========================================================================
-// 1. ULTIMATE EDITION THEME CATALOG & RARITY-BASED COSMETIC LOCK SYSTEM
+// 1. ULTIMATE EDITION THEME CATALOG (PER-THEME MISSIONS) & RARITY LOCKS
 // ==========================================================================
 function makePalette(mode, cfg) {
   const isL = mode === "light";
@@ -67,97 +67,105 @@ function makePalette(mode, cfg) {
   };
 }
 
+// ทุกธีมย่อยมี Mission แยกเฉพาะของตัวเอง (ยกเว้น Normal 2 ธีมที่ฟรีตั้งแต่เริ่ม)
 const THEMES = [
   {
     id: "apple", name: "Apple Classic", tier: "normal", tierLabel: "Normal", icon: "🍎",
+    missionText: "ปลดล็อกเริ่มต้น", checkUnlock: () => true,
     light: makePalette("light", { bgBase: "#f2f4f8", bgGrad: "linear-gradient(165deg, #eef2f9 0%, #f8fafc 55%, #e8eef7 100%)", accent: "#007aff", accent2: "#32ade6", fuelTop: "#60a5fa", fuelMid: "#007aff", fuelBot: "#1d4ed8", preview: ["#f8fafc", "#007aff"] }),
     dark: makePalette("dark", { bgBase: "#09090b", bgGrad: "linear-gradient(160deg, #09090b 0%, #141418 55%, #09090b 100%)", cardBg: "rgba(28, 28, 32, 0.82)", cardSolid: "#1c1c20", glassBar: "rgba(18, 18, 22, 0.84)", accent: "#0a84ff", accent2: "#64d2ff", accentText: "#ffffff", fuelTop: "#64d2ff", fuelMid: "#0a84ff", fuelBot: "#0040dd", preview: ["#18181b", "#0a84ff"] })
   },
   {
     id: "emerald", name: "Minimal Emerald", tier: "normal", tierLabel: "Normal", icon: "🌿",
+    missionText: "ปลดล็อกเริ่มต้น", checkUnlock: () => true,
     light: makePalette("light", { bgBase: "#f3f7f5", bgGrad: "linear-gradient(165deg, #eef6f2 0%, #fafcfb 55%, #e7f1ec 100%)", accent: "#059669", accent2: "#10b981", fuelTop: "#34d399", fuelMid: "#059669", fuelBot: "#047857", preview: ["#f0fdf4", "#059669"] }),
     dark: makePalette("dark", { bgBase: "#0b100e", bgGrad: "linear-gradient(160deg, #090e0c 0%, #131c18 55%, #0b100e 100%)", cardBg: "rgba(20, 30, 26, 0.82)", cardSolid: "#141e1a", glassBar: "rgba(12, 18, 15, 0.84)", accent: "#10b981", accent2: "#34d399", accentText: "#032016", fuelTop: "#6ee7b7", fuelMid: "#10b981", fuelBot: "#047857", preview: ["#141e1a", "#10b981"] })
   },
   {
+    id: "ocean", name: "Deep Ocean", tier: "premium", tierLabel: "Premium", icon: "🌊",
+    missionText: "โอนบิลหรือกองกลาง 1 ครั้ง", checkUnlock: (s) => (s.fastPay || 0) >= 1,
+    light: makePalette("light", { bgBase: "#eef7fc", bgGrad: "radial-gradient(circle at 18% 12%, rgba(14,165,233,0.22), transparent 48%), linear-gradient(165deg, #e6f4fc 0%, #f5fbff 60%, #dff0fa 100%)", cardBorder: "rgba(2, 132, 199, 0.18)", textMain: "#082f49", textSub: "#3b6d8c", accent: "#0284c7", accent2: "#0d9488", fuelTop: "#38bdf8", fuelMid: "#0284c7", fuelBot: "#0369a1", preview: ["#e0f2fe", "#0284c7"] }),
+    dark: makePalette("dark", { bgBase: "#061322", bgGrad: "radial-gradient(circle at 18% 12%, rgba(14,165,233,0.32), transparent 46%), linear-gradient(160deg, #040c18 0%, #091d36 55%, #061322 100%)", cardBg: "rgba(13, 31, 56, 0.74)", cardSolid: "#0d1f38", cardBorder: "rgba(125, 211, 252, 0.22)", glassBar: "rgba(8, 21, 39, 0.78)", textMain: "#f0f9ff", textSub: "#93c5fd", accent: "#38bdf8", accent2: "#2dd4bf", accentText: "#041322", fuelTop: "#7dd3fc", fuelMid: "#0ea5e9", fuelBot: "#0369a1", preview: ["#0d1f38", "#38bdf8"] })
+  },
+  {
     id: "matcha", name: "Matcha Zen", tier: "premium", tierLabel: "Premium", icon: "🍵",
+    missionText: "ทำเวรประจำบ้าน 1 รอบ", checkUnlock: (s) => (s.dutyDone || 0) >= 1,
     light: makePalette("light", { bgBase: "#f1f7f0", bgGrad: "radial-gradient(circle at 18% 12%, rgba(52,211,153,0.22), transparent 46%), linear-gradient(165deg, #edf6ec 0%, #f8fbf7 60%, #e4f2e3 100%)", cardBorder: "rgba(5, 150, 105, 0.18)", textMain: "#0f291e", textSub: "#3f6254", accent: "#15803d", accent2: "#4d7c0f", fuelTop: "#84cc16", fuelMid: "#16a34a", fuelBot: "#15803d", preview: ["#ecfccb", "#15803d"] }),
     dark: makePalette("dark", { bgBase: "#0c1914", bgGrad: "radial-gradient(circle at 20% 10%, rgba(16,185,129,0.28), transparent 46%), linear-gradient(160deg, #08130f 0%, #11241c 55%, #0a1712 100%)", cardBg: "rgba(18, 38, 30, 0.74)", cardSolid: "#12261e", cardBorder: "rgba(110, 231, 183, 0.22)", glassBar: "rgba(11, 24, 19, 0.80)", textMain: "#ecfdf5", textSub: "#86efac", accent: "#34d399", accent2: "#a3e635", accentText: "#052e16", fuelTop: "#a3e635", fuelMid: "#10b981", fuelBot: "#047857", preview: ["#12261e", "#34d399"] })
   },
   {
     id: "sunset", name: "Sunset Peach", tier: "premium", tierLabel: "Premium", icon: "🍑",
+    missionText: "แนบสลิปโอนเงินจริง 2 ใบ", checkUnlock: (s) => (s.totalSlips || 0) >= 2,
     light: makePalette("light", { bgBase: "#fff5f0", bgGrad: "radial-gradient(circle at 20% 12%, rgba(251,146,60,0.24), transparent 48%), linear-gradient(165deg, #fff1ea 0%, #fffaf7 60%, #ffe8df 100%)", cardBorder: "rgba(234, 88, 12, 0.18)", textMain: "#3b170b", textSub: "#8c4a32", accent: "#ea580c", accent2: "#db2777", fuelTop: "#fb923c", fuelMid: "#ea580c", fuelBot: "#c2410c", preview: ["#ffedd5", "#ea580c"] }),
     dark: makePalette("dark", { bgBase: "#1f1116", bgGrad: "radial-gradient(circle at 18% 12%, rgba(251,146,60,0.30), transparent 46%), linear-gradient(160deg, #190c11 0%, #2a151c 55%, #1c0f15 100%)", cardBg: "rgba(45, 22, 30, 0.76)", cardSolid: "#2d161e", cardBorder: "rgba(253, 186, 116, 0.24)", glassBar: "rgba(30, 14, 20, 0.80)", textMain: "#fff7ed", textSub: "#fdba74", accent: "#fb923c", accent2: "#f472b6", accentText: "#2a0f05", fuelTop: "#fde047", fuelMid: "#fb923c", fuelBot: "#ea580c", preview: ["#2d161e", "#fb923c"] })
   },
   {
-    id: "ocean", name: "Deep Ocean", tier: "premium", tierLabel: "Premium", icon: "🌊",
-    light: makePalette("light", { bgBase: "#eef7fc", bgGrad: "radial-gradient(circle at 18% 12%, rgba(14,165,233,0.22), transparent 48%), linear-gradient(165deg, #e6f4fc 0%, #f5fbff 60%, #dff0fa 100%)", cardBorder: "rgba(2, 132, 199, 0.18)", textMain: "#082f49", textSub: "#3b6d8c", accent: "#0284c7", accent2: "#0d9488", fuelTop: "#38bdf8", fuelMid: "#0284c7", fuelBot: "#0369a1", preview: ["#e0f2fe", "#0284c7"] }),
-    dark: makePalette("dark", { bgBase: "#061322", bgGrad: "radial-gradient(circle at 18% 12%, rgba(14,165,233,0.32), transparent 46%), linear-gradient(160deg, #040c18 0%, #091d36 55%, #061322 100%)", cardBg: "rgba(13, 31, 56, 0.74)", cardSolid: "#0d1f38", cardBorder: "rgba(125, 211, 252, 0.22)", glassBar: "rgba(8, 21, 39, 0.78)", textMain: "#f0f9ff", textSub: "#93c5fd", accent: "#38bdf8", accent2: "#2dd4bf", accentText: "#041322", fuelTop: "#7dd3fc", fuelMid: "#0ea5e9", fuelBot: "#0369a1", preview: ["#0d1f38", "#38bdf8"] })
-  },
-  {
     id: "sakura", name: "Sakura Blossom", tier: "pro", tierLabel: "Pro", icon: "🌸",
+    missionText: "ทำเวรประจำบ้านครบ 3 รอบ", checkUnlock: (s) => (s.dutyDone || 0) >= 3,
     light: makePalette("light", { bgBase: "#fff2f7", bgGrad: "radial-gradient(circle at 18% 14%, rgba(244,114,182,0.24), transparent 48%), linear-gradient(165deg, #ffeaf2 0%, #fff8fb 60%, #ffe0ec 100%)", cardBorder: "rgba(219, 39, 119, 0.18)", textMain: "#4a0d2a", textSub: "#9d436b", accent: "#db2777", accent2: "#f472b6", fuelTop: "#f9a8d4", fuelMid: "#ec4899", fuelBot: "#be185d", preview: ["#fce7f3", "#db2777"] }),
     dark: makePalette("dark", { bgBase: "#1f0d19", bgGrad: "radial-gradient(circle at 15% 15%, rgba(244,114,182,0.34), transparent 48%), linear-gradient(160deg, #190a14 0%, #2d1224 55%, #1d0c17 100%)", cardBg: "rgba(46, 19, 38, 0.74)", cardSolid: "#2e1326", cardBorder: "rgba(249, 168, 212, 0.28)", glassBar: "rgba(34, 13, 27, 0.82)", textMain: "#fdf2f8", textSub: "#f9a8d4", accent: "#f472b6", accent2: "#fbcfe8", accentText: "#3b0724", fuelTop: "#fbcfe8", fuelMid: "#f472b6", fuelBot: "#be185d", preview: ["#2e1326", "#f472b6"] })
   },
   {
     id: "aurora", name: "Midnight Aurora", tier: "pro", tierLabel: "Pro", icon: "🌌",
+    missionText: "โอนบิลหรือกองกลางครบ 3 ครั้ง", checkUnlock: (s) => (s.fastPay || 0) >= 3,
     light: makePalette("light", { bgBase: "#eef8f6", bgGrad: "radial-gradient(circle at 20% 15%, rgba(16,185,129,0.22), transparent 45%), radial-gradient(circle at 82% 20%, rgba(99,102,241,0.20), transparent 46%), linear-gradient(165deg, #e8f7f3 0%, #f5f9ff 60%, #e6eefc 100%)", cardBorder: "rgba(79, 70, 229, 0.18)", accent: "#0d9488", accent2: "#4f46e5", fuelTop: "#2dd4bf", fuelMid: "#0d9488", fuelBot: "#4338ca", preview: ["#ccfbf1", "#4f46e5"] }),
     dark: makePalette("dark", { bgBase: "#070d1f", bgGrad: "radial-gradient(circle at 20% 18%, rgba(52,211,153,0.26), transparent 45%), radial-gradient(circle at 82% 24%, rgba(139,92,246,0.30), transparent 48%), linear-gradient(165deg, #050a17 0%, #0d1633 55%, #070d1f 100%)", cardBg: "rgba(15, 24, 52, 0.74)", cardSolid: "#0f1834", cardBorder: "rgba(129, 140, 248, 0.28)", glassBar: "rgba(9, 15, 36, 0.82)", textMain: "#eef2ff", textSub: "#a5b4fc", accent: "#34d399", accent2: "#818cf8", accentText: "#041d16", fuelTop: "#34d399", fuelMid: "#06b6d4", fuelBot: "#4f46e5", preview: ["#0f1834", "#34d399"] })
   },
   {
     id: "lavender", name: "Lavender Dream", tier: "pro", tierLabel: "Pro", icon: "💜",
+    missionText: "สำรองจ่ายซื้อของเข้าบ้าน 1 ครั้ง", checkUnlock: (s) => (s.advanceCount || 0) >= 1,
     light: makePalette("light", { bgBase: "#f6f2ff", bgGrad: "radial-gradient(circle at 22% 14%, rgba(168,85,247,0.20), transparent 48%), linear-gradient(165deg, #f3ecff 0%, #faf8ff 60%, #ebe3ff 100%)", cardBorder: "rgba(147, 51, 234, 0.18)", textMain: "#2e1065", textSub: "#6b4d9a", accent: "#7c3aed", accent2: "#a855f7", fuelTop: "#c084fc", fuelMid: "#7c3aed", fuelBot: "#5b21b6", preview: ["#f3e8ff", "#7c3aed"] }),
     dark: makePalette("dark", { bgBase: "#150e26", bgGrad: "radial-gradient(circle at 22% 14%, rgba(192,132,252,0.30), transparent 46%), linear-gradient(160deg, #100a1f 0%, #20153a 55%, #150e26 100%)", cardBg: "rgba(34, 22, 60, 0.76)", cardSolid: "#22163c", cardBorder: "rgba(216, 180, 254, 0.26)", glassBar: "rgba(22, 14, 40, 0.82)", textMain: "#faf5ff", textSub: "#d8b4fe", accent: "#c084fc", accent2: "#818cf8", accentText: "#200a36", fuelTop: "#e9d5ff", fuelMid: "#a855f7", fuelBot: "#6d28d9", preview: ["#22163c", "#c084fc"] })
   },
   {
     id: "golden", name: "Golden Hour", tier: "pro", tierLabel: "Pro", icon: "🌅",
+    missionText: "จ่ายบิลบ้านครบทั้ง 4 หมวด 1 เดือน", checkUnlock: (s) => (s.fullBill || 0) >= 1,
     light: makePalette("light", { bgBase: "#fef9ee", bgGrad: "radial-gradient(circle at 20% 12%, rgba(245,158,11,0.24), transparent 48%), linear-gradient(165deg, #fef5e0 0%, #fffdf7 60%, #fcecc8 100%)", cardBorder: "rgba(217, 119, 6, 0.20)", textMain: "#422006", textSub: "#854d0e", accent: "#d97706", accent2: "#f59e0b", fuelTop: "#fde047", fuelMid: "#d97706", fuelBot: "#b45309", preview: ["#fef3c7", "#d97706"] }),
     dark: makePalette("dark", { bgBase: "#181108", bgGrad: "radial-gradient(circle at 20% 14%, rgba(245,158,11,0.28), transparent 48%), linear-gradient(160deg, #130d06 0%, #261a0c 55%, #181108 100%)", cardBg: "rgba(38, 26, 12, 0.78)", cardSolid: "#261a0c", cardBorder: "rgba(251, 191, 36, 0.26)", glassBar: "rgba(24, 17, 8, 0.84)", textMain: "#fffbeb", textSub: "#fcd34d", accent: "#fbbf24", accent2: "#f97316", accentText: "#231303", fuelTop: "#fef08a", fuelMid: "#f59e0b", fuelBot: "#b45309", preview: ["#261a0c", "#fbbf24"] })
   },
   {
+    id: "songkran", name: "Songkran Splash", tier: "plus", tierLabel: "Plus!", icon: "💦",
+    missionText: "ปิดรอบค่าน้ำมัน 1 รอบ", checkUnlock: (s) => (s.fuelPaid || 0) >= 1,
+    light: makePalette("light", { bgBase: "#ecfeff", bgGrad: "radial-gradient(circle at 18% 12%, rgba(6,182,212,0.24), transparent 46%), radial-gradient(circle at 84% 82%, rgba(250,204,21,0.20), transparent 48%), linear-gradient(165deg, #e0f9fc 0%, #f5feff 60%, #fef9c3 100%)", accent: "#0891b2", accent2: "#eab308", promaxBorder: "linear-gradient(135deg, #06b6d4 0%, #eab308 50%, #ec4899 100%)", fuelTop: "#22d3ee", fuelMid: "#0891b2", fuelBot: "#0284c7", preview: ["#cffafe", "#0891b2"] }),
+    dark: makePalette("dark", { bgBase: "#061b29", bgGrad: "radial-gradient(circle at 18% 12%, rgba(6,182,212,0.34), transparent 46%), radial-gradient(circle at 84% 82%, rgba(250,204,21,0.24), transparent 48%), linear-gradient(160deg, #051622 0%, #0b2d42 55%, #061b29 100%)", cardBg: "rgba(11, 42, 62, 0.86)", cardSolid: "#0b2a3e", glassBar: "rgba(6, 26, 40, 0.86)", textMain: "#ecfeff", textSub: "#67e8f9", accent: "#06b6d4", accent2: "#facc15", accentText: "#041d29", promaxBorder: "linear-gradient(135deg, #22d3ee 0%, #facc15 50%, #f472b6 100%)", fuelTop: "#67e8f9", fuelMid: "#06b6d4", fuelBot: "#0284c7", preview: ["#0b2a3e", "#06b6d4"] })
+  },
+  {
+    id: "halloween", name: "Halloween Night", tier: "plus", tierLabel: "Plus!", icon: "🎃",
+    missionText: "สำรองจ่ายซื้อของเข้าบ้านครบ 3 ครั้ง", checkUnlock: (s) => (s.advanceCount || 0) >= 3,
+    light: makePalette("light", { bgBase: "#fff8f1", bgGrad: "radial-gradient(circle at 20% 14%, rgba(249,115,22,0.20), transparent 46%), radial-gradient(circle at 82% 82%, rgba(147,51,234,0.16), transparent 48%), linear-gradient(165deg, #fff5eb 0%, #ffffff 60%, #f5edff 100%)", accent: "#ea580c", accent2: "#7c3aed", promaxBorder: "linear-gradient(135deg, #f97316 0%, #9333ea 60%, #f59e0b 100%)", fuelTop: "#fbbf24", fuelMid: "#ea580c", fuelBot: "#7c3aed", preview: ["#ffedd5", "#ea580c"] }),
+    dark: makePalette("dark", { bgBase: "#13091a", bgGrad: "radial-gradient(circle at 20% 14%, rgba(249,115,22,0.30), transparent 46%), radial-gradient(circle at 82% 82%, rgba(147,51,234,0.30), transparent 50%), linear-gradient(160deg, #0d0612 0%, #1f0e2c 55%, #13091a 100%)", cardBg: "rgba(30, 14, 42, 0.88)", cardSolid: "#1e0e2a", glassBar: "rgba(20, 9, 28, 0.88)", textMain: "#fff7ed", textSub: "#fdba74", accent: "#f97316", accent2: "#a855f7", accentText: "#1c0802", promaxBorder: "linear-gradient(135deg, #f97316 0%, #a855f7 60%, #fde047 100%)", fuelTop: "#fde047", fuelMid: "#f97316", fuelBot: "#9333ea", preview: ["#1e0e2a", "#f97316"] })
+  },
+  {
+    id: "christmas", name: "Christmas Frost", tier: "plus", tierLabel: "Plus!", icon: "🎄",
+    missionText: "ทำเวรประจำบ้านครบ 5 รอบ", checkUnlock: (s) => (s.dutyDone || 0) >= 5,
+    light: makePalette("light", { bgBase: "#f4fbf7", bgGrad: "radial-gradient(circle at 18% 12%, rgba(239,68,68,0.16), transparent 46%), radial-gradient(circle at 82% 80%, rgba(16,185,129,0.18), transparent 48%), linear-gradient(165deg, #f2fbf6 0%, #ffffff 60%, #fef2f2 100%)", accent: "#dc2626", accent2: "#059669", promaxBorder: "linear-gradient(135deg, #ef4444 0%, #f59e0b 50%, #10b981 100%)", fuelTop: "#fca5a5", fuelMid: "#dc2626", fuelBot: "#059669", preview: ["#fef2f2", "#dc2626"] }),
+    dark: makePalette("dark", { bgBase: "#071915", bgGrad: "radial-gradient(circle at 18% 12%, rgba(239,68,68,0.28), transparent 46%), radial-gradient(circle at 82% 80%, rgba(16,185,129,0.28), transparent 50%), linear-gradient(160deg, #051310 0%, #0e2922 55%, #071915 100%)", cardBg: "rgba(14, 38, 32, 0.88)", cardSolid: "#0e2620", glassBar: "rgba(9, 25, 20, 0.88)", textMain: "#fef2f2", textSub: "#a7f3d0", accent: "#ef4444", accent2: "#34d399", accentText: "#ffffff", promaxBorder: "linear-gradient(135deg, #ef4444 0%, #fde047 50%, #10b981 100%)", fuelTop: "#fca5a5", fuelMid: "#ef4444", fuelBot: "#059669", preview: ["#0e2620", "#ef4444"] })
+  },
+  {
+    id: "lunar", name: "Lunar Gold", tier: "plus", tierLabel: "Plus!", icon: "🏮",
+    missionText: "แนบสลิปโอนเงินจริงครบ 6 ใบ", checkUnlock: (s) => (s.totalSlips || 0) >= 6,
+    light: makePalette("light", { bgBase: "#fff6f2", bgGrad: "radial-gradient(circle at 18% 12%, rgba(220,38,38,0.18), transparent 46%), radial-gradient(circle at 82% 82%, rgba(245,158,11,0.20), transparent 48%), linear-gradient(165deg, #fff1eb 0%, #fffdf8 60%, #fef3c7 100%)", accent: "#dc2626", accent2: "#d97706", promaxBorder: "linear-gradient(135deg, #dc2626 0%, #f59e0b 55%, #fde047 100%)", fuelTop: "#fbbf24", fuelMid: "#dc2626", fuelBot: "#991b1b", preview: ["#fee2e2", "#dc2626"] }),
+    dark: makePalette("dark", { bgBase: "#1d0708", bgGrad: "radial-gradient(circle at 18% 12%, rgba(239,68,68,0.32), transparent 46%), radial-gradient(circle at 82% 82%, rgba(251,191,36,0.24), transparent 50%), linear-gradient(160deg, #170506 0%, #2e0b0d 55%, #1d0708 100%)", cardBg: "rgba(46, 11, 13, 0.88)", cardSolid: "#2e0b0d", glassBar: "rgba(28, 7, 8, 0.88)", textMain: "#fef2f2", textSub: "#fcd34d", accent: "#fbbf24", accent2: "#ef4444", accentText: "#2b0606", promaxBorder: "linear-gradient(135deg, #ef4444 0%, #fbbf24 50%, #fde047 100%)", fuelTop: "#fde047", fuelMid: "#ef4444", fuelBot: "#991b1b", preview: ["#2e0b0d", "#fbbf24"] })
+  },
+  {
     id: "cyber", name: "Cyber Neon", tier: "promax", tierLabel: "Pro Max", icon: "⚡",
+    missionText: "ปิดรอบค่าน้ำมันครบ 3 รอบ", checkUnlock: (s) => (s.fuelPaid || 0) >= 3,
     light: makePalette("light", { bgBase: "#f0f7ff", bgGrad: "radial-gradient(circle at 18% 12%, rgba(6,182,212,0.18), transparent 46%), radial-gradient(circle at 82% 82%, rgba(236,72,153,0.16), transparent 46%), linear-gradient(165deg, #eef6ff 0%, #f8fbff 60%, #f3eeff 100%)", accent: "#0891b2", accent2: "#db2777", promaxBorder: "linear-gradient(135deg, #06b6d4 0%, #8b5cf6 50%, #ec4899 100%)", fuelTop: "#22d3ee", fuelMid: "#0891b2", fuelBot: "#db2777", preview: ["#ecfeff", "#0891b2"] }),
     dark: makePalette("dark", { bgBase: "#050614", bgGrad: "radial-gradient(circle at 18% 12%, rgba(34,211,238,0.24), transparent 45%), radial-gradient(circle at 84% 80%, rgba(236,72,153,0.24), transparent 48%), linear-gradient(160deg, #040510 0%, #0d0f29 55%, #050614 100%)", cardBg: "rgba(13, 16, 38, 0.88)", cardSolid: "#0d1026", glassBar: "rgba(8, 10, 26, 0.88)", textMain: "#ecfeff", textSub: "#67e8f9", accent: "#22d3ee", accent2: "#ec4899", accentText: "#04131c", promaxBorder: "linear-gradient(135deg, #22d3ee 0%, #a855f7 50%, #ec4899 100%)", fuelTop: "#67e8f9", fuelMid: "#06b6d4", fuelBot: "#ec4899", preview: ["#0d1026", "#22d3ee"] })
   },
   {
     id: "obsidian", name: "Obsidian Gold", tier: "promax", tierLabel: "Pro Max", icon: "👑",
+    missionText: "โอนจ่าย 6 ครั้ง + แนบสลิป 8 ใบ", checkUnlock: (s) => (s.fastPay || 0) >= 6 && (s.totalSlips || 0) >= 8,
     light: makePalette("light", { bgBase: "#fbf8f1", bgGrad: "radial-gradient(circle at 20% 10%, rgba(217,119,6,0.16), transparent 48%), linear-gradient(165deg, #faf6eb 0%, #fffdf8 60%, #f5ecd9 100%)", cardSolid: "#fffdf9", textMain: "#1c1509", textSub: "#78623e", accent: "#b45309", accent2: "#d97706", promaxBorder: "linear-gradient(135deg, #fde047 0%, #d97706 50%, #92400e 100%)", fuelTop: "#fbbf24", fuelMid: "#d97706", fuelBot: "#92400e", preview: ["#fef3c7", "#b45309"] }),
     dark: makePalette("dark", { bgBase: "#0b0a08", bgGrad: "radial-gradient(circle at 20% 10%, rgba(251,191,36,0.20), transparent 46%), linear-gradient(160deg, #090807 0%, #191510 55%, #0b0a08 100%)", cardBg: "rgba(24, 20, 15, 0.90)", cardSolid: "#18140f", glassBar: "rgba(15, 13, 10, 0.90)", textMain: "#fefce8", textSub: "#fcd34d", accent: "#fbbf24", accent2: "#f59e0b", accentText: "#1c1304", promaxBorder: "linear-gradient(135deg, #fef08a 0%, #f59e0b 45%, #78350f 75%, #fde047 100%)", fuelTop: "#fef08a", fuelMid: "#f59e0b", fuelBot: "#92400e", preview: ["#18140f", "#fbbf24"] })
   },
   {
     id: "prism", name: "Prism Vision", tier: "promax", tierLabel: "Pro Max", icon: "🌈",
+    missionText: "ปลดล็อก 4 รางวัล + แนบสลิป 10 ใบ", checkUnlock: (s, subCount) => subCount >= 4 && (s.totalSlips || 0) >= 10,
     light: makePalette("light", { bgBase: "#f5f4ff", bgGrad: "radial-gradient(circle at 15% 15%, rgba(56,189,248,0.20), transparent 45%), radial-gradient(circle at 85% 20%, rgba(236,72,153,0.18), transparent 45%), linear-gradient(165deg, #f3f2ff 0%, #ffffff 60%, #eff8ff 100%)", textMain: "#120d2e", textSub: "#5b5280", accent: "#7c3aed", accent2: "#0284c7", promaxBorder: "linear-gradient(135deg, #0ea5e9 0%, #8b5cf6 33%, #ec4899 66%, #10b981 100%)", fuelTop: "#38bdf8", fuelMid: "#8b5cf6", fuelBot: "#ec4899", preview: ["#ede9fe", "#7c3aed"] }),
     dark: makePalette("dark", { bgBase: "#0c0a1d", bgGrad: "radial-gradient(circle at 15% 15%, rgba(56,189,248,0.26), transparent 45%), radial-gradient(circle at 85% 20%, rgba(236,72,153,0.24), transparent 45%), linear-gradient(160deg, #0a0818 0%, #161233 55%, #0c0a1d 100%)", cardBg: "rgba(22, 18, 48, 0.88)", cardSolid: "#161230", glassBar: "rgba(14, 11, 32, 0.88)", textMain: "#ffffff", textSub: "#c4b5fd", accent: "#a78bfa", accent2: "#38bdf8", accentText: "#0f0724", promaxBorder: "linear-gradient(135deg, #38bdf8 0%, #a855f7 33%, #ec4899 66%, #34d399 100%)", fuelTop: "#38bdf8", fuelMid: "#a855f7", fuelBot: "#ec4899", preview: ["#161230", "#a78bfa"] })
-  },
-  {
-    id: "christmas", name: "Christmas Frost", tier: "plus", tierLabel: "Plus!", icon: "🎄",
-    light: makePalette("light", { bgBase: "#f4fbf7", bgGrad: "radial-gradient(circle at 18% 12%, rgba(239,68,68,0.16), transparent 46%), radial-gradient(circle at 82% 80%, rgba(16,185,129,0.18), transparent 48%), linear-gradient(165deg, #f2fbf6 0%, #ffffff 60%, #fef2f2 100%)", accent: "#dc2626", accent2: "#059669", promaxBorder: "linear-gradient(135deg, #ef4444 0%, #f59e0b 50%, #10b981 100%)", fuelTop: "#fca5a5", fuelMid: "#dc2626", fuelBot: "#059669", preview: ["#fef2f2", "#dc2626"] }),
-    dark: makePalette("dark", { bgBase: "#071915", bgGrad: "radial-gradient(circle at 18% 12%, rgba(239,68,68,0.28), transparent 46%), radial-gradient(circle at 82% 80%, rgba(16,185,129,0.28), transparent 50%), linear-gradient(160deg, #051310 0%, #0e2922 55%, #071915 100%)", cardBg: "rgba(14, 38, 32, 0.88)", cardSolid: "#0e2620", glassBar: "rgba(9, 25, 20, 0.88)", textMain: "#fef2f2", textSub: "#a7f3d0", accent: "#ef4444", accent2: "#34d399", accentText: "#ffffff", promaxBorder: "linear-gradient(135deg, #ef4444 0%, #fde047 50%, #10b981 100%)", fuelTop: "#fca5a5", fuelMid: "#ef4444", fuelBot: "#059669", preview: ["#0e2620", "#ef4444"] })
-  },
-  {
-    id: "halloween", name: "Halloween Night", tier: "plus", tierLabel: "Plus!", icon: "🎃",
-    light: makePalette("light", { bgBase: "#fff8f1", bgGrad: "radial-gradient(circle at 20% 14%, rgba(249,115,22,0.20), transparent 46%), radial-gradient(circle at 82% 82%, rgba(147,51,234,0.16), transparent 48%), linear-gradient(165deg, #fff5eb 0%, #ffffff 60%, #f5edff 100%)", accent: "#ea580c", accent2: "#7c3aed", promaxBorder: "linear-gradient(135deg, #f97316 0%, #9333ea 60%, #f59e0b 100%)", fuelTop: "#fbbf24", fuelMid: "#ea580c", fuelBot: "#7c3aed", preview: ["#ffedd5", "#ea580c"] }),
-    dark: makePalette("dark", { bgBase: "#13091a", bgGrad: "radial-gradient(circle at 20% 14%, rgba(249,115,22,0.30), transparent 46%), radial-gradient(circle at 82% 82%, rgba(147,51,234,0.30), transparent 50%), linear-gradient(160deg, #0d0612 0%, #1f0e2c 55%, #13091a 100%)", cardBg: "rgba(30, 14, 42, 0.88)", cardSolid: "#1e0e2a", glassBar: "rgba(20, 9, 28, 0.88)", textMain: "#fff7ed", textSub: "#fdba74", accent: "#f97316", accent2: "#a855f7", accentText: "#1c0802", promaxBorder: "linear-gradient(135deg, #f97316 0%, #a855f7 60%, #fde047 100%)", fuelTop: "#fde047", fuelMid: "#f97316", fuelBot: "#9333ea", preview: ["#1e0e2a", "#f97316"] })
-  },
-  {
-    id: "lunar", name: "Lunar Gold", tier: "plus", tierLabel: "Plus!", icon: "🏮",
-    light: makePalette("light", { bgBase: "#fff6f2", bgGrad: "radial-gradient(circle at 18% 12%, rgba(220,38,38,0.18), transparent 46%), radial-gradient(circle at 82% 82%, rgba(245,158,11,0.20), transparent 48%), linear-gradient(165deg, #fff1eb 0%, #fffdf8 60%, #fef3c7 100%)", accent: "#dc2626", accent2: "#d97706", promaxBorder: "linear-gradient(135deg, #dc2626 0%, #f59e0b 55%, #fde047 100%)", fuelTop: "#fbbf24", fuelMid: "#dc2626", fuelBot: "#991b1b", preview: ["#fee2e2", "#dc2626"] }),
-    dark: makePalette("dark", { bgBase: "#1d0708", bgGrad: "radial-gradient(circle at 18% 12%, rgba(239,68,68,0.32), transparent 46%), radial-gradient(circle at 82% 82%, rgba(251,191,36,0.24), transparent 50%), linear-gradient(160deg, #170506 0%, #2e0b0d 55%, #1d0708 100%)", cardBg: "rgba(46, 11, 13, 0.88)", cardSolid: "#2e0b0d", glassBar: "rgba(28, 7, 8, 0.88)", textMain: "#fef2f2", textSub: "#fcd34d", accent: "#fbbf24", accent2: "#ef4444", accentText: "#2b0606", promaxBorder: "linear-gradient(135deg, #ef4444 0%, #fbbf24 50%, #fde047 100%)", fuelTop: "#fde047", fuelMid: "#ef4444", fuelBot: "#991b1b", preview: ["#2e0b0d", "#fbbf24"] })
-  },
-  {
-    id: "songkran", name: "Songkran Splash", tier: "plus", tierLabel: "Plus!", icon: "💦",
-    light: makePalette("light", { bgBase: "#ecfeff", bgGrad: "radial-gradient(circle at 18% 12%, rgba(6,182,212,0.24), transparent 46%), radial-gradient(circle at 84% 82%, rgba(250,204,21,0.20), transparent 48%), linear-gradient(165deg, #e0f9fc 0%, #f5feff 60%, #fef9c3 100%)", accent: "#0891b2", accent2: "#eab308", promaxBorder: "linear-gradient(135deg, #06b6d4 0%, #eab308 50%, #ec4899 100%)", fuelTop: "#22d3ee", fuelMid: "#0891b2", fuelBot: "#0284c7", preview: ["#cffafe", "#0891b2"] }),
-    dark: makePalette("dark", { bgBase: "#061b29", bgGrad: "radial-gradient(circle at 18% 12%, rgba(6,182,212,0.34), transparent 46%), radial-gradient(circle at 84% 82%, rgba(250,204,21,0.24), transparent 48%), linear-gradient(160deg, #051622 0%, #0b2d42 55%, #061b29 100%)", cardBg: "rgba(11, 42, 62, 0.86)", cardSolid: "#0b2a3e", glassBar: "rgba(6, 26, 40, 0.86)", textMain: "#ecfeff", textSub: "#67e8f9", accent: "#06b6d4", accent2: "#facc15", accentText: "#041d29", promaxBorder: "linear-gradient(135deg, #22d3ee 0%, #facc15 50%, #f472b6 100%)", fuelTop: "#67e8f9", fuelMid: "#06b6d4", fuelBot: "#0284c7", preview: ["#0b2a3e", "#06b6d4"] })
   }
 ];
-
-// เริ่มต้นปลดล็อกเฉพาะ Normal เท่านั้น
-const TIER_REQ_ACH = {
-  normal: null,
-  premium: "ach_fast_pay",
-  pro: "ach_full_bill",
-  plus: "ach_fuel_or_slips",
-  promax: "ach_liquid_legend"
-};
 
 const RARITY_STYLES = {
   Normal: "background: rgba(148,163,184,0.20); color: #94a3b8;",
@@ -172,7 +180,7 @@ const ACHIEVEMENTS = [
   {
     id: "ach_fast_pay", rarity: "Uncommon", icon: "⚡", title: "นักจ่ายสายไว",
     desc: "โอนจ่ายบิลบ้านหรือกองกลางครบ 2 ครั้ง",
-    reward: "ธีม Premium (3 ธีม) + กรอบ ⚡ สายฟ้าโอนไว",
+    reward: "กรอบอวตาร ⚡ สายฟ้าโอนไว",
     progress: (s) => [Math.min(2, s.fastPay || 0), 2],
     check: (s) => (s.fastPay || 0) >= 2
   },
@@ -186,7 +194,7 @@ const ACHIEVEMENTS = [
   {
     id: "ach_full_bill", rarity: "Rare", icon: "🏠", title: "เคลียร์ครบจบในเดือนเดียว",
     desc: "จ่ายบิลบ้านครบทั้ง 4 หมวดอย่างน้อย 1 เดือน",
-    reward: "ธีม Pro (4 ธีม) + ✨ Ambient Edge Glow",
+    reward: "Shader FX ✨ Ambient Edge Glow",
     progress: (s) => [Math.min(1, s.fullBill || 0), 1],
     check: (s) => (s.fullBill || 0) >= 1
   },
@@ -207,7 +215,7 @@ const ACHIEVEMENTS = [
   {
     id: "ach_fuel_or_slips", rarity: "Epic", icon: "⛽", title: "สายซิ่งหรือสายสลิป",
     desc: "ปิดรอบค่าน้ำมันครบ 3 รอบ หรือแนบสลิปจริงรวม 6 ใบ",
-    reward: "ธีม Plus! (4 ธีมเทศกาล) + ⚡ Cyber Scanline",
+    reward: "Shader FX ⚡ Cyber Scanline",
     progress: (s) => ((s.fuelPaid || 0) >= 3 ? [3, 3] : [Math.min(6, s.totalSlips || 0), 6]),
     check: (s) => (s.fuelPaid || 0) >= 3 || (s.totalSlips || 0) >= 6
   },
@@ -221,7 +229,7 @@ const ACHIEVEMENTS = [
   {
     id: "ach_liquid_legend", rarity: "Legendary", icon: "💧", title: "ตำนานกระจกใส (Liquid Legend)",
     desc: "ปลดล็อกรางวัลย่อยครบ 4 รางวัล และแนบสลิปจริงครบ 8 ใบ",
-    reward: "💧 Liquid Glass + ธีม Pro Max (3 ธีม)",
+    reward: "พื้นผิวหายาก 💧 Liquid Glass",
     isMeta: true,
     progress: (s, subCount) => [Math.min(4, subCount) + Math.min(8, s.totalSlips || 0), 12],
     check: (s, subCount) => subCount >= 4 && (s.totalSlips || 0) >= 8
@@ -263,7 +271,7 @@ const AVATAR_FRAMES = [
 const BILL_COLORS = { rent: "#6366f1", water: "#06b6d4", electric: "#f59e0b", internet: "#10b981" };
 
 // ==========================================================================
-// 2. APP STATE & DEPOSIT-DRIVEN WEEKLY FUND CALCULATOR
+// 2. APP STATE & HELPERS
 // ==========================================================================
 function getCurrentMonthKey(offsetMonths = 0) {
   const d = new Date();
@@ -280,6 +288,10 @@ function formatMonthLabel(monthKey) {
 function getThaiTodayStr() {
   const d = new Date();
   return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear() + 543}`;
+}
+
+function cleanList(arr) {
+  return (Array.isArray(arr) ? arr : []).filter((x) => x && !x._empty);
 }
 
 const savedDeviceUserId = localStorage.getItem("sh_user_id");
@@ -302,17 +314,14 @@ const state = {
   unsubGlobal: null
 };
 
-// คำนวณยอดโอนเข้ากองกลางรายบุคคลจาก fundDeposits จริงในบัญชี (ไม่ใช้การติ๊กมือ)
 function computeDepositDrivenFund(monthData) {
   const rate = Number(monthData?.weeklyTargetPerPerson) || 150;
-  const generalDeposits = (monthData?.fundDeposits || []).filter(
-    (d) => d && d.purpose !== "settle" && Number(d.amount) > 0
+  const generalDeposits = cleanList(monthData?.fundDeposits).filter(
+    (d) => d.purpose !== "settle" && Number(d.amount) > 0
   );
 
   const byMember = {};
-  MEMBERS.forEach((m) => {
-    byMember[m.id] = { total: 0, deposits: [] };
-  });
+  MEMBERS.forEach((m) => { byMember[m.id] = { total: 0, deposits: [] }; });
 
   generalDeposits.forEach((d) => {
     if (!byMember[d.memberId]) return;
@@ -340,7 +349,6 @@ function getUserPrefs(userId = state.currentUserId) {
     const raw = localStorage.getItem(`sh_prefs_v2_${userId}`);
     if (raw) return JSON.parse(raw);
   } catch (_) {}
-  // เริ่มต้นปลดล็อกเฉพาะ Normal theme + Default Glass + กรอบมาตรฐาน
   return {
     theme: "apple",
     mode: "dark",
@@ -366,12 +374,7 @@ function getMemberById(id) {
 
 function getMemberStats(userId = state.currentUserId) {
   return {
-    fastPay: 0,
-    fullBill: 0,
-    advanceCount: 0,
-    dutyDone: 0,
-    fuelPaid: 0,
-    totalSlips: 0,
+    fastPay: 0, fullBill: 0, advanceCount: 0, dutyDone: 0, fuelPaid: 0, totalSlips: 0,
     ...(state.globalData?.stats?.[userId] || {})
   };
 }
@@ -379,13 +382,9 @@ function getMemberStats(userId = state.currentUserId) {
 function getUnlockedAchievementIds(userId = state.currentUserId) {
   const stats = getMemberStats(userId);
   const unlockedSub = [];
-  ACHIEVEMENTS.forEach((a) => {
-    if (!a.isMeta && a.check(stats, 0)) unlockedSub.push(a.id);
-  });
+  ACHIEVEMENTS.forEach((a) => { if (!a.isMeta && a.check(stats, 0)) unlockedSub.push(a.id); });
   const unlockedAll = [...unlockedSub];
-  ACHIEVEMENTS.forEach((a) => {
-    if (a.isMeta && a.check(stats, unlockedSub.length)) unlockedAll.push(a.id);
-  });
+  ACHIEVEMENTS.forEach((a) => { if (a.isMeta && a.check(stats, unlockedSub.length)) unlockedAll.push(a.id); });
   return unlockedAll;
 }
 
@@ -396,8 +395,11 @@ function isCosmeticUnlocked(reqAch, userId = state.currentUserId) {
 
 function isThemeUnlocked(themeObj, userId = state.currentUserId) {
   if (!themeObj) return false;
-  const reqAch = TIER_REQ_ACH[themeObj.tier] ?? null;
-  return isCosmeticUnlocked(reqAch, userId);
+  if (typeof themeObj.checkUnlock !== "function") return true;
+  const stats = getMemberStats(userId);
+  const unlocked = getUnlockedAchievementIds(userId);
+  const subCount = ACHIEVEMENTS.filter((a) => !a.isMeta && unlocked.includes(a.id)).length;
+  return Boolean(themeObj.checkUnlock(stats, subCount));
 }
 
 function getAchTitle(achId) {
@@ -467,7 +469,7 @@ document.addEventListener("pointerup", () => {
 });
 
 // ==========================================================================
-// 4. DYNAMIC ISLAND, BOTTOM SHEET & SLIP VIEWER LIGHTBOX
+// 4. DYNAMIC ISLAND, BOTTOM SHEET & SLIP VIEWER
 // ==========================================================================
 let diTimer = null;
 function showIsland(text, icon = "✨") {
@@ -484,12 +486,8 @@ function openSheet(title, htmlContent, subtitle = "") {
   const backdrop = document.getElementById("sheetBackdrop");
   document.getElementById("sheetTitle").textContent = title;
   const subEl = document.getElementById("sheetSubtitle");
-  if (subtitle) {
-    subEl.textContent = subtitle;
-    subEl.classList.remove("hidden");
-  } else {
-    subEl.classList.add("hidden");
-  }
+  if (subtitle) { subEl.textContent = subtitle; subEl.classList.remove("hidden"); }
+  else { subEl.classList.add("hidden"); }
   document.getElementById("sheetBody").innerHTML = htmlContent;
   backdrop.classList.remove("hidden");
   syncCardEffects();
@@ -501,10 +499,7 @@ function closeSheet() {
 
 function openSlipViewer(slipUrl, title = "สลิปโอนเงิน", metaText = "") {
   playMicroSound("tap");
-  if (!slipUrl) {
-    showIsland("รายการนี้ไม่ได้แนบรูปสลิปไว้", "📄");
-    return;
-  }
+  if (!slipUrl) return showIsland("รายการนี้ไม่ได้แนบรูปสลิปไว้", "📄");
   openSheet(
     `🖼️ ${title}`,
     `
@@ -653,7 +648,39 @@ function openIdentityModal(isMandatory = false) {
 }
 
 // ==========================================================================
-// 7. RENDER ALL 5 TABS
+// 7. DELETE TRANSACTION (ลบรายการที่ลงผิด/เกิน/เคลียร์แล้ว)
+// ==========================================================================
+async function deleteTransaction(type, txId) {
+  if (!state.monthData || !txId) return;
+  const ok = window.confirm("ต้องการลบรายการธุรกรรมนี้ออกจากเดือนนี้ใช่หรือไม่?");
+  if (!ok) return;
+
+  const placeholder = [{ id: "_empty", amount: 0, _empty: true }];
+  const patch = {};
+
+  if (type === "deposit") {
+    const next = cleanList(state.monthData.fundDeposits).filter((x) => x.id !== txId);
+    patch.fundDeposits = next.length > 0 ? next : placeholder;
+  } else if (type === "bill") {
+    const cur = cleanList(state.monthData.billTransactions?.length ? state.monthData.billTransactions : state.monthData.billSlips);
+    const next = cur.filter((x) => x.id !== txId);
+    patch.billTransactions = next.length > 0 ? next : placeholder;
+    patch.billSlips = patch.billTransactions;
+  } else if (type === "advance") {
+    const next = cleanList(state.monthData.advances).filter((x) => x.id !== txId);
+    patch.advances = next.length > 0 ? next : placeholder;
+  } else if (type === "settlement") {
+    const next = cleanList(state.monthData.settlements).filter((x) => x.id !== txId);
+    patch.settlements = next.length > 0 ? next : placeholder;
+  }
+
+  playMicroSound("alert");
+  showIsland("ลบรายการธุรกรรมเรียบร้อยแล้ว", "🗑️");
+  await updateMonthField(state.monthKey, patch);
+}
+
+// ==========================================================================
+// 8. RENDER ALL 5 TABS
 // ==========================================================================
 function renderAllViews() {
   renderDateAndMonth();
@@ -736,7 +763,6 @@ function renderHomeTab() {
     });
   }
 
-  // Deposit-Driven Weekly Fund Card on Home
   const df = computeDepositDrivenFund(state.monthData);
   const wk = state.activeFundWeek;
   const me = getActiveMember();
@@ -770,7 +796,6 @@ function renderHomeTab() {
   document.getElementById("goFundFromHomeBtn")?.addEventListener("click", () => switchTab("fund"));
   document.getElementById("homeQuickPayFundBtn")?.addEventListener("click", () => openWeeklyFundPaySheet(me.id, wk, myStatus.remainingForWeek));
 
-  // Quick Jump Tiles
   const bills = calculateBillsSummary(state.monthData);
   const myBill = bills.memberStatus.find((x) => x.member.id === state.currentUserId);
   document.getElementById("homeTileBillsAmt").textContent = myBill && myBill.unpaidAmount > 0 ? `ค้าง ${formatBaht(myBill.unpaidAmount)}` : "✅ จ่ายครบ";
@@ -859,11 +884,16 @@ function renderBillsTab() {
   });
 }
 
-// --- TAB 3: FUND ---
+// --- TAB 3: FUND (DEPOSIT-DRIVEN + DELETE TRANSACTION) ---
 function renderFundTab() {
   if (!state.monthData) return;
   const df = computeDepositDrivenFund(state.monthData);
-  const settle = calculateSettlementPlan(state.monthData);
+  const cleanMonthForSettle = {
+    ...state.monthData,
+    advances: cleanList(state.monthData.advances),
+    settlements: cleanList(state.monthData.settlements)
+  };
+  const settle = calculateSettlementPlan(cleanMonthForSettle);
   const pendingSettleAmt = settle.transfers.reduce((s, t) => s + t.amount, 0);
 
   document.getElementById("kpiBankCash").textContent = formatBaht(df.totalCollected);
@@ -877,10 +907,9 @@ function renderFundTab() {
     document.getElementById(`fundView-${s}`).classList.toggle("hidden", s !== state.fundTab);
   });
 
-  // 1) Weekly View (คำนวณอัตโนมัติจากยอดโอนเข้าบัญชีจริง)
+  // 1) Weekly View
   const wk = state.activeFundWeek;
   const rate = df.rate;
-
   const wkBox = document.getElementById("fundView-weekly");
   wkBox.innerHTML = `
     <div class="hero-card p-4 space-y-3">
@@ -937,9 +966,7 @@ function renderFundTab() {
   wkBox.querySelector("#decWeeklyRateBtn")?.addEventListener("click", () => adjustWeeklyRate(-50));
   wkBox.querySelector("#incWeeklyRateBtn")?.addEventListener("click", () => adjustWeeklyRate(50));
   wkBox.querySelectorAll("[data-select-week]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      playMicroSound("tap"); state.activeFundWeek = Number(btn.getAttribute("data-select-week")); renderAllViews();
-    });
+    btn.addEventListener("click", () => { playMicroSound("tap"); state.activeFundWeek = Number(btn.getAttribute("data-select-week")); renderAllViews(); });
   });
   wkBox.querySelectorAll("[data-pay-wf]").forEach((btn) => {
     btn.addEventListener("click", () => openWeeklyFundPaySheet(btn.getAttribute("data-pay-wf"), wk, Number(btn.getAttribute("data-pay-amt"))));
@@ -981,17 +1008,17 @@ function renderFundTab() {
     });
   });
 
-  // 3) Unified History & Chart View
+  // 3) Unified History & Chart View (พร้อมปุ่ม 🗑️ ลบทุกรายการ)
   const bills = calculateBillsSummary(state.monthData);
   const totalOverview = bills.totalBills + df.totalCollected + settle.totalAdvances;
   document.getElementById("fundDonutTotal").textContent = formatBaht(totalOverview);
 
   const historyItems = [];
 
-  (state.monthData.fundDeposits || []).forEach((d) => {
+  cleanList(state.monthData.fundDeposits).forEach((d) => {
     const m = getMemberById(d.memberId);
     historyItems.push({
-      icon: "📥",
+      id: d.id, type: "deposit", icon: "📥",
       title: `${m.name} • ${d.note || "โอนเข้ากองกลาง"}`,
       sub: `${m.emoji} โอนเข้าบัญชี • ${d.date || "-"}`,
       amountText: `+${formatBaht(d.amount)}`,
@@ -1000,14 +1027,11 @@ function renderFundTab() {
     });
   });
 
-  const allBillSlips = state.monthData.billTransactions?.length
-    ? state.monthData.billTransactions
-    : (state.monthData.billSlips || []);
-
+  const allBillSlips = cleanList(state.monthData.billTransactions?.length ? state.monthData.billTransactions : state.monthData.billSlips);
   allBillSlips.forEach((bt) => {
     const m = getMemberById(bt.memberId);
     historyItems.push({
-      icon: "🏠",
+      id: bt.id, type: "bill", icon: "🏠",
       title: `${m.name} • ${bt.label || "จ่ายบิลค่าบ้าน"}`,
       sub: `${m.emoji} บิลบ้าน • ${bt.date || "-"}`,
       amountText: `+${formatBaht(bt.amount)}`,
@@ -1016,10 +1040,10 @@ function renderFundTab() {
     });
   });
 
-  (state.monthData.advances || []).forEach((a) => {
+  cleanList(state.monthData.advances).forEach((a) => {
     const m = getMemberById(a.payerId);
     historyItems.push({
-      icon: "🛒",
+      id: a.id, type: "advance", icon: "🛒",
       title: `${a.title || "ค่าใช้จ่าย"}`,
       sub: `${m.emoji} ${m.name} สำรองจ่าย • ${a.date || "-"}`,
       amountText: `-${formatBaht(a.amount)}`,
@@ -1028,11 +1052,11 @@ function renderFundTab() {
     });
   });
 
-  (state.monthData.settlements || []).forEach((s) => {
+  cleanList(state.monthData.settlements).forEach((s) => {
     const fromM = getMemberById(s.fromId);
     const toM = getMemberById(s.toId);
     historyItems.push({
-      icon: "⚖️",
+      id: s.id, type: "settlement", icon: "⚖️",
       title: s.note || `${s.fromLabel || fromM.name} ➔ ${s.toLabel || toM.name}`,
       sub: `โอนเคลียร์ยอด • ${s.date || "-"}`,
       amountText: formatBaht(s.amount),
@@ -1050,9 +1074,10 @@ function renderFundTab() {
             <div class="text-xs font-bold t-main truncate">${h.icon} ${h.title}</div>
             <div class="text-[10px] t-muted mt-0.5 truncate">${h.sub}</div>
           </div>
-          <div class="flex items-center gap-2 flex-shrink-0">
+          <div class="flex items-center gap-1.5 flex-shrink-0">
             <div class="text-xs font-black ${h.amountCls}">${h.amountText}</div>
-            ${h.slipUrl ? `<button type="button" data-hist-slip="${h.slipUrl}" data-hist-title="${h.title}" data-hist-meta="${h.sub} (${h.amountText})" class="apple-sub px-2 py-1 rounded-lg text-[10px] font-bold t-accent">🖼️ สลิป</button>` : ""}
+            ${h.slipUrl ? `<button type="button" data-hist-slip="${h.slipUrl}" data-hist-title="${h.title}" data-hist-meta="${h.sub} (${h.amountText})" class="apple-sub px-2 py-1 rounded-lg text-[10px] font-bold t-accent">🖼️</button>` : ""}
+            <button type="button" data-del-tx-type="${h.type}" data-del-tx-id="${h.id}" title="ลบรายการนี้" class="apple-sub px-2 py-1 rounded-lg text-[10px] font-bold t-danger active:scale-90 transition">🗑️</button>
           </div>
         </div>`).join("");
 
@@ -1062,6 +1087,9 @@ function renderFundTab() {
       btn.getAttribute("data-hist-title"),
       btn.getAttribute("data-hist-meta")
     ));
+  });
+  histEl.querySelectorAll("[data-del-tx-id]").forEach((btn) => {
+    btn.addEventListener("click", () => deleteTransaction(btn.getAttribute("data-del-tx-type"), btn.getAttribute("data-del-tx-id")));
   });
 
   if (state.currentTab === "fund" && state.fundTab === "history") {
@@ -1210,7 +1238,7 @@ function renderMoreTab() {
 }
 
 // ==========================================================================
-// 8. DEMO-STYLE TRANSACTION SHEETS (BILLS, WEEKLY FUND DEPOSIT & SETTLEMENT)
+// 9. TRANSACTION SHEETS (BILLS, WEEKLY FUND DEPOSIT & SETTLEMENT)
 // ==========================================================================
 function openHousePaySheet(memberId) {
   playMicroSound("tap");
@@ -1224,9 +1252,7 @@ function openHousePaySheet(memberId) {
     paid: Boolean(status?.categories?.[c.key])
   }));
 
-  const allMemberBillSlips = state.monthData?.billTransactions?.length
-    ? state.monthData.billTransactions
-    : (state.monthData?.billSlips || []);
+  const allMemberBillSlips = cleanList(state.monthData?.billTransactions?.length ? state.monthData.billTransactions : state.monthData?.billSlips);
   const existingSlips = allMemberBillSlips.filter((t) => t.memberId === member.id);
 
   let payMode = "all";
@@ -1473,13 +1499,8 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
     const compressed = await compressSlipImage(file);
     imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
     const ocr = await scanSlipAmount(compressed.dataUrl);
-    if (ocr.amount) {
-      amtInput.value = ocr.amount;
-      redrawQr();
-      statusEl.textContent = `✅ อ่านยอดจากสลิปได้ ${formatBaht(ocr.amount)}`;
-    } else {
-      statusEl.textContent = "✅ อัปโหลดสลิปเรียบร้อย";
-    }
+    if (ocr.amount) { amtInput.value = ocr.amount; redrawQr(); statusEl.textContent = `✅ อ่านยอดจากสลิปได้ ${formatBaht(ocr.amount)}`; }
+    else { statusEl.textContent = "✅ อัปโหลดสลิปเรียบร้อย"; }
     try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
   });
 
@@ -1495,7 +1516,7 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
     }
 
     const fundDeposits = [
-      ...(state.monthData?.fundDeposits || []),
+      ...cleanList(state.monthData?.fundDeposits),
       {
         id: `fd_${Date.now()}`,
         memberId: member.id,
@@ -1566,18 +1587,11 @@ function openSettlementPaySheet(fromId, toId, amount) {
   });
   body.querySelector("#stConfirmBtn").addEventListener("click", async () => {
     const settlements = [
-      ...(state.monthData?.settlements || []),
+      ...cleanList(state.monthData?.settlements),
       {
-        id: `st_${Date.now()}`,
-        fromId,
-        toId,
-        fromLabel: fromM.name,
-        toLabel: toM.name,
-        note: `${fromM.name} โอนคืนให้ ${toM.name}`,
-        amount,
-        date: getThaiTodayStr(),
-        slipUrl: uploadedSlipUrl,
-        url: uploadedSlipUrl
+        id: `st_${Date.now()}`, fromId, toId, fromLabel: fromM.name, toLabel: toM.name,
+        note: `${fromM.name} โอนคืนให้ ${toM.name}`, amount, date: getThaiTodayStr(),
+        slipUrl: uploadedSlipUrl, url: uploadedSlipUrl
       }
     ];
     const tasks = [updateMonthField(state.monthKey, { settlements })];
@@ -1595,7 +1609,7 @@ function openSettlementPaySheet(fromId, toId, amount) {
 }
 
 // ==========================================================================
-// 9. FIREBASE MUTATIONS
+// 10. FIREBASE MUTATIONS
 // ==========================================================================
 async function adjustWeeklyRate(delta) {
   const cur = Number(state.monthData?.weeklyTargetPerPerson) || 150;
@@ -1644,7 +1658,7 @@ async function toggleFuelParticipant(memberId) {
 }
 
 // ==========================================================================
-// 10. COSMETIC STUDIO (RARITY-BASED LOCK SYSTEM) & OTHER SHEETS
+// 11. COSMETIC STUDIO (PER-THEME MISSIONS) & OTHER SHEETS
 // ==========================================================================
 function openCosmeticSheet() {
   playMicroSound("tap");
@@ -1712,25 +1726,24 @@ function openCosmeticSheet() {
 
     ${tiers.map((tier) => {
       const list = THEMES.filter((t) => t.tier === tier.key);
-      const tierReq = TIER_REQ_ACH[tier.key];
-      const tierUnlocked = isCosmeticUnlocked(tierReq);
       return `
         <div class="pt-2 space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <div class="text-xs font-extrabold t-main">${tierUnlocked ? "" : "🔒 "}${tier.label}</div>
+            <div class="text-xs font-extrabold t-main">${tier.label}</div>
             <span class="text-[9px] font-bold px-2 py-0.5 rounded-full" style="${RARITY_STYLES[tier.rarity]}">${tier.rarity}</span>
           </div>
-          ${!tierUnlocked ? `<div class="text-[10px] t-muted -mt-1">ปลดล็อกเมื่อทำสำเร็จ: <strong class="t-accent">${getAchTitle(tierReq)}</strong></div>` : ""}
           <div class="grid grid-cols-2 gap-2">
             ${list.map((t) => {
               const p = t[mode];
-              const active = tierUnlocked && prefs.theme === t.id;
+              const unlocked = isThemeUnlocked(t);
+              const active = unlocked && prefs.theme === t.id;
               return `
-                <button type="button" data-pick-theme="${t.id}" class="apple-sub p-2 rounded-2xl text-left space-y-1.5 border-2 ${tierUnlocked ? "" : "opacity-55"}" style="border-color:${active ? "var(--accent)" : "var(--card-border)"};">
+                <button type="button" data-pick-theme="${t.id}" class="apple-sub p-2 rounded-2xl text-left space-y-1 border-2 ${unlocked ? "" : "opacity-60"}" style="border-color:${active ? "var(--accent)" : "var(--card-border)"};">
                   <div class="h-8 rounded-xl flex items-center justify-between px-2" style="background: linear-gradient(135deg, ${p.preview[0]}, ${p.preview[1]});">
-                    <span>${tierUnlocked ? t.icon : "🔒"}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-black/50 text-white">${mode === "light" ? "Light" : "Dark"}</span>
+                    <span>${unlocked ? t.icon : "🔒"}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-black/50 text-white">${mode === "light" ? "Light" : "Dark"}</span>
                   </div>
                   <div class="text-xs font-bold t-main truncate">${t.name}</div>
+                  <div class="text-[9px] leading-tight ${unlocked ? "t-success font-bold" : "t-muted"}">${unlocked ? (active ? "✓ กำลังใช้งาน" : "ปลดล็อกแล้ว") : `🎯 ${t.missionText}`}</div>
                 </button>`;
             }).join("")}
           </div>
@@ -1768,8 +1781,7 @@ function openCosmeticSheet() {
   body.querySelectorAll("[data-pick-theme]").forEach((b) => b.addEventListener("click", () => {
     const tObj = THEMES.find((x) => x.id === b.getAttribute("data-pick-theme"));
     if (!tObj || !isThemeUnlocked(tObj)) {
-      const reqAch = TIER_REQ_ACH[tObj?.tier];
-      playMicroSound("alert"); return showIsland(`ธีมระดับ ${tObj?.tierLabel} ปลดล็อกเมื่อทำ "${getAchTitle(reqAch)}" สำเร็จ`, "🔒");
+      playMicroSound("alert"); return showIsland(`ภารกิจปลดล็อก ${tObj?.name}: ${tObj?.missionText}`, "🔒");
     }
     const p = getUserPrefs(); p.theme = tObj.id; saveUserPrefs(p); playMicroSound("unlock"); applyAppearance(); openCosmeticSheet();
   }));
@@ -1889,7 +1901,7 @@ function openSlipOcrSheet() {
       return showIsland("ตรวจพบสลิปหรือรายการซ้ำในเดือนนี้!", "🚫");
     }
 
-    const advances = [...(state.monthData?.advances || []), {
+    const advances = [...cleanList(state.monthData?.advances), {
       id: `adv_${Date.now()}`, payerId: state.currentUserId, title, amount, date: dateStr, slipUrl: uploadedSlipUrl, url: uploadedSlipUrl, splitWith: MEMBERS.map((m) => m.id)
     }];
     const stats = { ...(state.globalData?.stats || {}) };
@@ -1978,12 +1990,12 @@ function openAchievementsSheet() {
 }
 
 // ==========================================================================
-// 11. SPOTLIGHT TOUR, NAVIGATION & BOOTSTRAP
+// 12. SPOTLIGHT TOUR, NAVIGATION & BOOTSTRAP
 // ==========================================================================
 const TOUR_STEPS = [
   { target: "#btnMemberPill", title: "👤 สลับตัวตนสมาชิก", desc: "แตะที่นี่เพื่อเปลี่ยนชื่อ ระบบจะจำตัวตนและธีมแยกเฉพาะเครื่องนี้" },
   { target: "#btnQuickSurface", title: "💧 สลับพื้นผิวทันใจ", desc: "สลับพื้นผิวที่ปลดล็อกแล้วได้ทันที" },
-  { target: "#btnThemes", title: "🎨 Cosmetic Studio", desc: "เลือกธีม, Light/Dark Mode และปลดล็อก Surface / FX ตามความ Rare" },
+  { target: "#btnThemes", title: "🎨 Cosmetic Studio", desc: "แต่ละธีมย่อยมีภารกิจปลดล็อกเฉพาะตัว พร้อม Surface & FX ตามความ Rare" },
   { target: "#bottomDock", title: "📱 แถบเมนูลอย 5 แท็บ", desc: "สลับดูหน้าหลัก บิลบ้าน กองกลาง ปั๊มน้ำมัน และตั้งค่าได้สะดวก" }
 ];
 let tourIdx = 0;
