@@ -1,4 +1,4 @@
-// js/firebase.js — Realtime Database Adapter (Weekly Fuel Rounds, Deposits, Withdrawals, Rollover & Slips)
+// js/firebase.js — Realtime Database Adapter (Real Bank, Weekly Fuel, Deposits, Withdrawals, Rollover & Slips)
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getDatabase,
@@ -93,6 +93,12 @@ export function createDefaultMonthData(monthKey) {
     fundDeposits: [],
     fundWithdrawals: [],
     internetRollover: { enabled: false, prevAmount: 0, currentAmount: 0, prevLabel: "พ.ย.", dueDay: 28 },
+    vendorPayouts: {
+      rent: { paid: false, amount: 0, date: "", time: "", slipUrl: "" },
+      water: { paid: false, amount: 0, date: "", time: "", slipUrl: "" },
+      electric: { paid: false, amount: 0, date: "", time: "", slipUrl: "" },
+      internet: { paid: false, amount: 0, date: "", time: "", slipUrl: "" }
+    },
     fuel: { totalCost: 0, participants: fuelParticipants, isFilled: false },
     fuelRounds: {},
     advances: [],
@@ -106,7 +112,16 @@ export function createDefaultGlobalData() {
   MEMBERS.forEach((m) => {
     stats[m.id] = createDefaultMemberStat();
   });
-  return { routines: DEFAULT_ROUTINES, stats };
+  return {
+    routines: DEFAULT_ROUTINES,
+    stats,
+    bankInfo: {
+      landlordName: "นางอุษณีย์ คูสกุลรัตน์",
+      landlordBank: "กรุงศรี",
+      landlordAccount: "1710006477",
+      aisFibreId: "8807187389"
+    }
+  };
 }
 
 // ==========================================================================
@@ -242,7 +257,7 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     ? newNode.settlements
     : legacySettlements;
 
-  // 6) ค่าน้ำมันรายสัปดาห์ (แปลงจาก legacy fuelBills + รวมกับ newNode.fuelRounds)
+  // 6) ค่าน้ำมันรายสัปดาห์
   const legacyFuelRounds = {};
   const fuelList = Object.values(legacyBill?.fuelBills || {});
   fuelList.forEach((fb, idx) => {
@@ -270,7 +285,6 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     };
   });
 
-  // ถ้ายอดเก่าเคยบันทึกไว้ใน newNode.fuel แต่ยังไม่มี fuelRounds ให้ยกมาใส่สัปดาห์ที่ 1
   if (newNode?.fuel && Number(newNode.fuel.totalCost) > 0 && !newNode?.fuelRounds?.["1"] && !legacyFuelRounds["1"]) {
     legacyFuelRounds["1"] = {
       weekNum: 1,
@@ -304,6 +318,10 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
       currentAmount: bills.internet,
       prevLabel: "พ.ย.",
       dueDay: 28
+    },
+    vendorPayouts: {
+      ...base.vendorPayouts,
+      ...(newNode?.vendorPayouts || {})
     },
     fuel,
     fuelRounds,
@@ -354,7 +372,8 @@ export async function subscribeHouseGlobal(onChange) {
     });
     onChange({
       routines: Array.isArray(raw.routines) && raw.routines.length > 0 ? raw.routines : base.routines,
-      stats: mergedStats
+      stats: mergedStats,
+      bankInfo: { ...base.bankInfo, ...(raw.bankInfo || {}) }
     });
   });
   return () => unsub();
