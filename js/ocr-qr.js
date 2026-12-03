@@ -1,178 +1,214 @@
-// js/ocr-qr.js — Slip Compression, ImgBB Upload, Tesseract OCR, Duplicate Guard & PromptPay QR
+// js/ocr-qr.js — Unified Thai Bank Slip OCR (Amount + Date + Time), Compression, ImgBB Upload & PromptPay QR
 import { IMGBB_API_KEY, HOUSE_PROMPTPAY_ID } from "./firebase.js";
 
 // ==========================================================================
 // 1. IMAGE COMPRESSION & IMGBB UPLOAD
 // ==========================================================================
-export function compressSlipImage(file, maxWidth = 1080, quality = 0.78) {
+export function compressSlipImage(file, maxWidth = 1080, quality = 0.82) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onerror = reject;
+    reader.onload = () => {
       const img = new Image();
+      img.onerror = reject;
       img.onload = () => {
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const scale = Math.min(1, maxWidth / Math.max(img.width, img.height, 1));
+        const w = Math.round(img.width * scale);
+        const h = Math.round(img.height * scale);
         const canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
+        canvas.width = w;
+        canvas.height = h;
         const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
+        ctx.drawImage(img, 0, 0, w, h);
         const dataUrl = canvas.toDataURL("image/jpeg", quality);
         const base64 = dataUrl.split(",")[1] || "";
-        resolve({ dataUrl, base64, width: canvas.width, height: canvas.height });
+        resolve({ dataUrl, base64, width: w, height: h });
       };
-      img.onerror = reject;
-      img.src = ev.target.result;
+      img.src = reader.result;
     };
-    reader.onerror = reject;
     reader.readAsDataURL(file);
   });
 }
 
-export async function uploadSlipToImgBB(base64Image) {
-  // Fallback cleanly to local preview if API key is not configured yet
-  if (!IMGBB_API_KEY || IMGBB_API_KEY.startsWith("YOUR_")) {
-    return {
-      url: `data:image/jpeg;base64,${base64Image}`,
-      isLocalFallback: true
-    };
-  }
-
-  const formData = new FormData();
-  formData.append("image", base64Image);
-
+export async function uploadSlipToImgBB(base64) {
+  if (!IMGBB_API_KEY || !base64) throw new Error("Missing ImgBB key or image");
+  const form = new FormData();
+  form.append("image", base64);
   const res = await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(IMGBB_API_KEY)}`, {
     method: "POST",
-    body: formData
+    body: form
   });
-  const data = await res.json();
-  if (!res.ok || !data?.success || !data?.data?.url) {
-    throw new Error(data?.error?.message || "อัปโหลดรูปสลิปไม่สำเร็จ");
-  }
-  return { url: data.data.url, isLocalFallback: false };
+  const json = await res.json();
+  if (!json?.success || !json?.data?.url) throw new Error("ImgBB upload failed");
+  return { url: json.data.url, deleteUrl: json.data.delete_url || "" };
 }
 
 // ==========================================================================
-// 2. TESSERACT OCR AMOUNT EXTRACTION
+// 2. THAI BANK SLIP PARSER (AMOUNT + DATE + TIME)
 // ==========================================================================
-export async function scanSlipAmount(imageSource, onProgress) {
-  if (!window.Tesseract) {
-    return { amount: null, rawText: "", error: "Tesseract ยังไม่พร้อมใช้งาน" };
+const THAI_MONTHS = {
+  "ม.ค": 1, "มค": 1, "มกราคม": 1, "jan": 1,
+  "ก.พ": 2, "กพ": 2, "กุมภาพันธ์": 2, "feb": 2,
+  "มี.ค": 3, "มีค": 3, "มีนาคม": 3, "mar": 3,
+  "เม.ย": 4, "เมย": 4, "เมษายน": 4, "apr": 4,
+  "พ.ค": 5, "พค": 5, "พฤษภาคม": 5, "may": 5,
+  "มิ.ย": 6, "มิย": 6, "มิถุนายน": 6, "jun": 6,
+  "ก.ค": 7, "กค": 7, "กรกฎาคม": 7, "jul": 7,
+  "ส.ค": 8, "สค": 8, "สิงหาคม": 8, "aug": 8,
+  "ก.ย": 9, "กย": 9, "กันยายน": 9, "sep": 9,
+  "ต.ค": 10, "ตค": 10, "ตุลาคม": 10, "oct": 10,
+  "พ.ย": 11, "พย": 11, "พฤศจิกายน": 11, "nov": 11,
+  "ธ.ค": 12, "ธค": 12, "ธันวาคม": 12, "dec": 12
+};
+
+function normalizeThaiYear(yRaw) {
+  let y = parseInt(yRaw, 10);
+  if (!Number.isFinite(y)) return new Date().getFullYear() + 543;
+  if (y < 100) y = y >= 60 ? 2500 + y : 2000 + y + 543;
+  else if (y < 2400) y += 543;
+  return y;
+}
+
+export function parseSlipText(rawText = "") {
+  const text = String(rawText || "").replace(/\r/g, "\n");
+
+  // 1) ดึงเวลาโอน (เช่น 15:04, 15:04 น., 15.04 น., 09:30:12)
+  let time = "";
+  const tMatch1 = text.match(/\b([01]?\d|2[0-3])\s*:\s*([0-5]\d)(?:\s*:\s*[0-5]\d)?\b/);
+  if (tMatch1) {
+    time = `${tMatch1[1].padStart(2, "0")}:${tMatch1[2]}`;
+  } else {
+    const tMatch2 = text.match(/\b([01]?\d|2[0-3])\.([0-5]\d)\s*(?:น\.?|น)\b/);
+    if (tMatch2) time = `${tMatch2[1].padStart(2, "0")}:${tMatch2[2]}`;
   }
 
+  // 2) ดึงวันที่โอน (เช่น 3 ธ.ค. 2569, 03 ธ.ค. 69, 03/12/2569, 3 Dec 2026)
+  let date = "";
+  const monthKeys = Object.keys(THAI_MONTHS).sort((a, b) => b.length - a.length).map((k) => k.replace(".", "\\.?")).join("|");
+  const dMatchThai = text.match(new RegExp(`\\b([0-3]?\\d)\\s*(${monthKeys})\\.?\\s*(\\d{2,4})\\b`, "i"));
+  if (dMatchThai) {
+    const day = parseInt(dMatchThai[1], 10);
+    const mKey = dMatchThai[2].toLowerCase().replace(/\.$/, "");
+    const month = THAI_MONTHS[mKey] || THAI_MONTHS[mKey.replace(/\./g, "")];
+    const year = normalizeThaiYear(dMatchThai[3]);
+    if (day >= 1 && day <= 31 && month) date = `${day}/${month}/${year}`;
+  }
+  if (!date) {
+    const dMatchNum = text.match(/\b([0-3]?\d)[\/\-]([01]?\d)[\/\-](\d{2,4})\b/);
+    if (dMatchNum) {
+      const day = parseInt(dMatchNum[1], 10);
+      const month = parseInt(dMatchNum[2], 10);
+      const year = normalizeThaiYear(dMatchNum[3]);
+      if (day >= 1 && day <= 31 && month >= 1 && month <= 12) date = `${day}/${month}/${year}`;
+    }
+  }
+
+  // 3) ดึงจำนวนเงิน (กรองค่าธรรมเนียม 0.00 ออก และเน้นตัวเลขที่มีทศนิยม 2 ตำแหน่ง)
+  let amount = null;
+  const keywordMatch = text.match(/(?:จำนวนเงิน|จำนวน|ยอดโอน|amount|thb|บาท)[^\d\n]{0,16}(\d{1,3}(?:,\d{3})*(?:\.\d{2}))/i);
+  if (keywordMatch) {
+    const val = parseFloat(keywordMatch[1].replace(/,/g, ""));
+    if (Number.isFinite(val) && val > 0) amount = val;
+  }
+  if (!amount) {
+    const allDecimals = [...text.matchAll(/\b(\d{1,3}(?:,\d{3})*\.\d{2})\b/g)]
+      .map((m) => parseFloat(m[1].replace(/,/g, "")))
+      .filter((v) => Number.isFinite(v) && v > 0 && v < 1000000);
+    if (allDecimals.length > 0) amount = allDecimals[0];
+  }
+
+  return { amount, date, time, rawText: text };
+}
+
+// สแกนรอบเดียวได้ครบทั้ง amount + date + time (รองรับชื่อฟังก์ชันเดิม scanSlipAmount)
+export async function scanSlipAmount(dataUrl, onProgress = null) {
+  if (!window.Tesseract?.recognize) {
+    return { amount: null, date: "", time: "", rawText: "" };
+  }
   try {
-    const result = await window.Tesseract.recognize(imageSource, "eng+tha", {
+    const res = await window.Tesseract.recognize(dataUrl, "tha+eng", {
       logger: (m) => {
-        if (typeof onProgress === "function" && m.status === "recognizing text") {
-          onProgress(Math.round((m.progress || 0) * 100));
+        if (onProgress && m.status === "recognizing text" && typeof m.progress === "number") {
+          onProgress(Math.round(m.progress * 100));
         }
       }
     });
-
-    const rawText = result?.data?.text || "";
-    // Match currency-like numbers such as 1,250.00 or 450.50 or 300
-    const matches = rawText.match(/\b\d{1,3}(?:,\d{3})*(?:\.\d{2})\b|\b\d{2,5}\.\d{2}\b/g) || [];
-    const parsedNumbers = matches
-      .map((s) => parseFloat(s.replace(/,/g, "")))
-      .filter((n) => Number.isFinite(n) && n > 0 && n < 200000);
-
-    // Pick the most plausible payment total (largest reasonable decimal amount)
-    const detectedAmount = parsedNumbers.length > 0 ? Math.max(...parsedNumbers) : null;
-
-    return {
-      amount: detectedAmount,
-      candidates: parsedNumbers,
-      rawText
-    };
-  } catch (err) {
-    return { amount: null, rawText: "", error: err.message || "สแกนสลิปไม่สำเร็จ" };
+    return parseSlipText(res?.data?.text || "");
+  } catch (_) {
+    return { amount: null, date: "", time: "", rawText: "" };
   }
 }
 
+export const scanSlipDetails = scanSlipAmount;
+
 // ==========================================================================
-// 3. DUPLICATE SLIP GUARD
+// 3. DUPLICATE SLIP FINGERPRINT
 // ==========================================================================
-export function buildSlipFingerprint({ amount, dateStr = "", note = "" }) {
-  const cleanAmt = Number(amount || 0).toFixed(2);
-  const cleanDate = String(dateStr || "").trim().toLowerCase();
-  const cleanNote = String(note || "").trim().toLowerCase().slice(0, 24);
-  return `${cleanAmt}|${cleanDate}|${cleanNote}`;
+export function buildSlipFingerprint({ amount, dateStr = "", timeStr = "", note = "" }) {
+  const a = Number(amount || 0).toFixed(2);
+  const d = String(dateStr).trim();
+  const t = String(timeStr).trim();
+  const n = String(note).trim().toLowerCase().slice(0, 40);
+  return `fp_${a}_${d}_${t}_${n}`;
 }
 
-export function isDuplicateSlip(slipHashes = [], fingerprint) {
-  if (!fingerprint || !Array.isArray(slipHashes)) return false;
-  return slipHashes.includes(fingerprint);
+export function isDuplicateSlip(existingHashes = [], fp = "") {
+  return Array.isArray(existingHashes) && existingHashes.includes(fp);
 }
 
 // ==========================================================================
 // 4. PROMPTPAY EMVCo QR GENERATOR
 // ==========================================================================
-function tlv(tag, value) {
-  const len = String(value.length).padStart(2, "0");
-  return `${tag}${len}${value}`;
-}
-
 function crc16Ccitt(str) {
   let crc = 0xffff;
   for (let i = 0; i < str.length; i++) {
     crc ^= str.charCodeAt(i) << 8;
-    for (let bit = 0; bit < 8; bit++) {
-      if ((crc & 0x8000) !== 0) {
-        crc = ((crc << 1) ^ 0x1021) & 0xffff;
-      } else {
-        crc = (crc << 1) & 0xffff;
-      }
+    for (let j = 0; j < 8; j++) {
+      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) : (crc << 1);
+      crc &= 0xffff;
     }
   }
   return crc.toString(16).toUpperCase().padStart(4, "0");
 }
 
-export function buildPromptPayPayload(rawId = HOUSE_PROMPTPAY_ID, amount = 0) {
-  const digits = String(rawId || "").replace(/\D/g, "");
-  if (!digits) return null;
-
-  let targetValue = digits;
-  let targetType = "01"; // 01 = phone (13 digits with 0066), 02 = national ID / e-wallet (13-15 digits)
-
-  if (digits.length === 10 && digits.startsWith("0")) {
-    targetValue = `0066${digits.slice(1)}`;
-    targetType = "01";
-  } else if (digits.length >= 13) {
-    targetType = "02";
-  }
-
-  const merchantAccountInfo = tlv(
-    "29",
-    tlv("00", "A000000677010111") + tlv(targetType, targetValue)
-  );
-
-  const payloadFormat = tlv("00", "01");
-  const pointOfInitiation = tlv("01", amount > 0 ? "12" : "11"); // 12 = dynamic amount, 11 = static
-  const currencyCode = tlv("53", "764"); // THB
-  const amountTag = amount > 0 ? tlv("54", Number(amount).toFixed(2)) : "";
-  const countryCode = tlv("58", "TH");
-
-  const withoutCrc = `${payloadFormat}${pointOfInitiation}${merchantAccountInfo}${currencyCode}${amountTag}${countryCode}6304`;
-  const crc = crc16Ccitt(withoutCrc);
-  return `${withoutCrc}${crc}`;
+function tlv(tag, val) {
+  return `${tag}${String(val.length).padStart(2, "0")}${val}`;
 }
 
-export function renderPromptPayQr(containerEl, amount = 0, rawId = HOUSE_PROMPTPAY_ID) {
-  if (!containerEl) return { ok: false, payload: null };
-  containerEl.innerHTML = "";
-
-  const payload = buildPromptPayPayload(rawId, amount);
-  if (!payload || !window.QRCode) {
-    containerEl.innerHTML = `<div class="text-muted" style="font-size:12px;">ยังไม่ได้ตั้งค่าเบอร์พร้อมเพย์ใน js/firebase.js</div>`;
-    return { ok: false, payload: null };
+export function buildPromptPayPayload(promptPayId = HOUSE_PROMPTPAY_ID, amount = 0) {
+  const clean = String(promptPayId || "").replace(/[^0-9]/g, "");
+  let target = clean;
+  if (clean.length === 10 && clean.startsWith("0")) {
+    target = `0066${clean.slice(1)}`;
   }
+  const accTag = target.length >= 15 ? "03" : target.length === 13 ? "02" : "01";
+  const merchantInfo = tlv("00", "A000000677010111") + tlv(accTag, target);
+  const amtNum = Number(amount);
+  let payload =
+    tlv("00", "01") +
+    tlv("01", amtNum > 0 ? "12" : "11") +
+    tlv("29", merchantInfo) +
+    tlv("58", "TH") +
+    tlv("53", "764");
+  if (Number.isFinite(amtNum) && amtNum > 0) {
+    payload += tlv("54", amtNum.toFixed(2));
+  }
+  payload += "6304";
+  return payload + crc16Ccitt(payload);
+}
 
-  new window.QRCode(containerEl, {
-    text: payload,
-    width: 176,
-    height: 176,
-    correctLevel: window.QRCode.CorrectLevel.M
-  });
-
-  return { ok: true, payload };
+export function renderPromptPayQr(containerEl, amount = 0, promptPayId = HOUSE_PROMPTPAY_ID) {
+  if (!containerEl) return;
+  containerEl.innerHTML = "";
+  const payload = buildPromptPayPayload(promptPayId, amount);
+  if (typeof window.QRCode === "function") {
+    new window.QRCode(containerEl, {
+      text: payload,
+      width: 112,
+      height: 112,
+      correctLevel: window.QRCode.CorrectLevel.M
+    });
+  } else {
+    containerEl.innerHTML = `<div class="text-[10px] text-slate-600 p-2">QR ไม่พร้อมใช้งาน</div>`;
+  }
 }
