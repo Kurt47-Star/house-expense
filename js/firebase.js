@@ -1,4 +1,5 @@
 // js/firebase.js — Connected Directly to Existing house-trak-su Realtime Database
+// รองรับการดึงประวัติสลิปเดิม (payments.slips, fundDeposits, fundExpenses, fundReimbursements) และบันทึกข้อมูลใหม่ควบคู่กัน
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getDatabase,
@@ -9,7 +10,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 // ==========================================================================
-// 1. CONFIGURATION KEYS (ใส่ค่า firebaseConfig และเบอร์พร้อมเพย์ของหมอ)
+// 1. CONFIGURATION KEYS (ใส่ค่า firebaseConfig และเบอร์พร้อมเพย์ของหมอให้ครบ)
 // ==========================================================================
 export const firebaseConfig = {
   apiKey: "YOUR_API_KEY",
@@ -22,7 +23,7 @@ export const firebaseConfig = {
 };
 
 export const IMGBB_API_KEY = "bd7dc05ae26eb1197566f5afe786bff8";
-export const HOUSE_PROMPTPAY_ID = "0927472328";
+export const HOUSE_PROMPTPAY_ID = "08XXXXXXXX"; // <-- ใส่เบอร์พร้อมเพย์รับเงินจริงของบ้านพัก
 
 // ==========================================================================
 // 2. MEMBERS (ใช้รหัส ID จริงจาก Realtime Database เดิม)
@@ -64,6 +65,17 @@ function findMemberIdByName(rawName = "") {
   return MEMBERS[0].id;
 }
 
+function mergeById(legacyList = [], newList = []) {
+  const map = new Map();
+  legacyList.forEach((item) => {
+    if (item && item.id) map.set(item.id, item);
+  });
+  (Array.isArray(newList) ? newList : []).forEach((item) => {
+    if (item && item.id) map.set(item.id, item);
+  });
+  return Array.from(map.values());
+}
+
 export function createDefaultMonthData(monthKey) {
   const memberBills = {};
   const fuelParticipants = {};
@@ -76,7 +88,9 @@ export function createDefaultMonthData(monthKey) {
     monthKey,
     bills: { rent: 0, water: 0, electric: 0, internet: 0 },
     memberBills,
-    weeklyTargetPerPerson: 100,
+    billTransactions: [],
+    weeklyTargetPerPerson: 150,
+    fundDeposits: [],
     weeklyFund: { w1: {}, w2: {}, w3: {}, w4: {} },
     fuel: { totalCost: 0, participants: fuelParticipants, isFilled: false },
     advances: [],
@@ -94,7 +108,7 @@ export function createDefaultGlobalData() {
 }
 
 // ==========================================================================
-// 3. INITIALIZE REALTIME DATABASE & MAP LEGACY DATA
+// 3. INITIALIZE REALTIME DATABASE & MAP LEGACY + NEW DATA
 // ==========================================================================
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
@@ -103,7 +117,7 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
   const base = createDefaultMonthData(monthKey);
   const items = legacyBill?.items || {};
 
-  // 1) ยอดบิล 4 หมวด (รองรับทั้ง items.c_* และฟิลด์หลัก)
+  // 1) ยอดบิล 4 หมวด
   const bills = {
     rent: Number(newNode?.bills?.rent ?? items.c_rent ?? legacyBill?.rent ?? 0) || 0,
     water: Number(newNode?.bills?.water ?? items.c_water ?? legacyBill?.water ?? 0) || 0,
@@ -111,9 +125,11 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     internet: Number(newNode?.bills?.internet ?? items.c_other ?? legacyBill?.other ?? 0) || 0
   };
 
-  // 2) สถานะการจ่ายบิลรายบุคคลจาก payments
+  // 2) สถานะการจ่ายบิลรายบุคคล & สลิปจ่ายบิลเดิม
   const memberBills = structuredClone(base.memberBills);
+  const legacyBillTx = [];
   const legacyPayments = legacyBill?.payments || {};
+
   MEMBERS.forEach((m) => {
     const p = legacyPayments[m.id];
     if (p) {
@@ -125,59 +141,78 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
         electric: Boolean(cats.c_electric || p.paid),
         internet: Boolean(cats.c_other || p.paid)
       };
+
+      if (p.slips && typeof p.slips === "object") {
+        Object.entries(p.slips).forEach(([slipId, slip]) => {
+          legacyBillTx.push({
+            id: slipId,
+            memberId: m.id,
+            amount: Number(slip.amount) || 0,
+            date: slip.date || slip.slipTime || "",
+            label: slip.categoryLabels || "จ่ายบิลค่าบ้าน",
+            slipUrl: slip.url || ""
+          });
+        });
+      } else if (p.slipUrl) {
+        legacyBillTx.push({
+          id: `legacy_bill_${m.id}`,
+          memberId: m.id,
+          amount: paidAmt,
+          date: p.paidAt || "",
+          label: "จ่ายบิลค่าบ้าน",
+          slipUrl: p.slipUrl
+        });
+      }
     }
     if (newNode?.memberBills?.[m.id]) {
       memberBills[m.id] = { ...memberBills[m.id], ...newNode.memberBills[m.id] };
     }
   });
 
-  // 3) กองกลางรายสัปดาห์ (แปลงจาก fundDeposits ที่ไม่ใช่ settle)
-  const weeklyFund = structuredClone(base.weeklyFund);
-  const depositCountByMember = {};
-  Object.values(legacyBill?.fundDeposits || {}).forEach((dep) => {
-    if (!dep || dep.purpose === "settle" || Number(dep.amount) <= 0) return;
-    const mid = dep.memberId;
-    if (!mid) return;
-    depositCountByMember[mid] = (depositCountByMember[mid] || 0) + 1;
-  });
-  Object.entries(depositCountByMember).forEach(([mid, count]) => {
-    for (let i = 1; i <= Math.min(4, count); i++) {
-      weeklyFund[`w${i}`][mid] = true;
-    }
-  });
-  if (newNode?.weeklyFund) {
-    ["w1", "w2", "w3", "w4"].forEach((wk) => {
-      weeklyFund[wk] = { ...weeklyFund[wk], ...(newNode.weeklyFund[wk] || {}) };
-    });
-  }
+  const billTransactions = mergeById(legacyBillTx, newNode?.billTransactions);
 
-  // 4) รายการสำรองจ่ายจาก fundExpenses
+  // 3) รายการโอนเข้ากองกลาง (fundDeposits) — ใช้คำนวณสถานะสัปดาห์ 1–4 อัตโนมัติ
+  const legacyDeposits = Object.entries(legacyBill?.fundDeposits || {})
+    .map(([id, dep]) => ({
+      id,
+      memberId: dep.memberId || MEMBERS[0].id,
+      amount: Number(dep.amount) || 0,
+      date: dep.date || dep.slipTime || "",
+      note: dep.note || "โอนเข้ากองกลาง",
+      purpose: dep.purpose || "general",
+      slipUrl: dep.url || ""
+    }))
+    .filter((d) => d.amount > 0);
+
+  const fundDeposits = mergeById(legacyDeposits, newNode?.fundDeposits);
+
+  // 4) รายการสำรองจ่าย / ค่าใช้จ่ายจาก fundExpenses
   const legacyAdvances = Object.entries(legacyBill?.fundExpenses || {}).map(([id, exp]) => ({
     id,
     payerId: findMemberIdByName(exp.buyer),
-    title: exp.name || "รายการกองกลาง",
+    title: exp.name || "ค่าใช้จ่ายกองกลาง",
     amount: Number(exp.amount) || 0,
-    date: exp.date || "",
+    date: exp.date || exp.slipTime || "",
     slipUrl: exp.url || "",
     splitWith: MEMBERS.map((m) => m.id)
   }));
-  const advances = Array.isArray(newNode?.advances) && newNode.advances.length > 0
-    ? newNode.advances
-    : legacyAdvances;
+  const advances = mergeById(legacyAdvances, newNode?.advances);
 
-  // 5) รายการโอนคืนจาก fundReimbursements
+  // 5) รายการโอนคืน / เคลียร์ยอดจาก fundReimbursements
   const legacySettlements = Object.entries(legacyBill?.fundReimbursements || {}).map(([id, r]) => ({
     id,
     fromId: findMemberIdByName(r.fromMember || ""),
     toId: findMemberIdByName(r.toMember || ""),
+    fromLabel: r.fromMember || "",
+    toLabel: r.toMember || "",
+    note: r.note || "โอนเคลียร์ยอด",
     amount: Number(r.amount) || 0,
-    date: r.date || ""
+    date: r.date || r.slipTime || "",
+    slipUrl: r.url || ""
   }));
-  const settlements = Array.isArray(newNode?.settlements) && newNode.settlements.length > 0
-    ? newNode.settlements
-    : legacySettlements;
+  const settlements = mergeById(legacySettlements, newNode?.settlements);
 
-  // 6) ค่าน้ำมันจาก fuelBills (ดึงบิลล่าสุดของเดือนนั้น)
+  // 6) ค่าน้ำมันจาก fuelBills
   let fuel = structuredClone(base.fuel);
   const fuelList = Object.values(legacyBill?.fuelBills || {});
   if (fuelList.length > 0) {
@@ -202,8 +237,9 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     ...base,
     bills,
     memberBills,
-    weeklyTargetPerPerson: Number(newNode?.weeklyTargetPerPerson) || 100,
-    weeklyFund,
+    billTransactions,
+    weeklyTargetPerPerson: Number(newNode?.weeklyTargetPerPerson) || 150,
+    fundDeposits,
     fuel,
     advances,
     settlements,
