@@ -247,7 +247,8 @@
           <div id="fuelMembersGrid" class="grid grid-cols-2 gap-2.5"></div>
         </div>
       </section>
-
+      <!-- ==================== TAB 4.5: บัญชีจริง (REAL BANK) ==================== -->
+      <section id="view-bank" class="hidden space-y-4 stagger-in"></section>
       <!-- ==================== TAB 5: เพิ่มเติม (MORE) ==================== -->
       <section id="view-more" class="hidden space-y-4 stagger-in">
         <div class="px-1 text-xs font-bold t-muted">⚙️ เครื่องมือ, Cosmetic &amp; ตั้งค่า</div>
@@ -368,30 +369,32 @@
 
     <!-- ================= FLOATING BOTTOM NAVIGATION DOCK ================= -->
     <nav id="bottomDockWrap" class="fixed bottom-3 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[424px] z-40">
-      <div id="bottomDock" class="apple-glass border rounded-[26px] px-1.5 py-1.5 grid grid-cols-5 gap-1 shadow-2xl">
+     <div id="bottomDock" class="apple-glass border rounded-[26px] px-1 py-1.5 grid grid-cols-6 gap-0.5 shadow-2xl">
         <button id="dock-home" data-tab="home" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
-          <span class="text-lg leading-none">🏠</span>
-          <span class="text-[10px] font-bold mt-1">หน้าหลัก</span>
+          <span class="text-base leading-none">🏠</span>
+          <span class="text-[9px] font-bold mt-1">หน้าหลัก</span>
         </button>
         <button id="dock-bills" data-tab="bills" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
-          <span class="text-lg leading-none">🧾</span>
-          <span class="text-[10px] font-bold mt-1">บิลบ้าน</span>
+          <span class="text-base leading-none">🧾</span>
+          <span class="text-[9px] font-bold mt-1">บิลบ้าน</span>
         </button>
         <button id="dock-fund" data-tab="fund" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
-          <span class="text-lg leading-none">💎</span>
-          <span class="text-[10px] font-bold mt-1">กองกลาง</span>
+          <span class="text-base leading-none">💎</span>
+          <span class="text-[9px] font-bold mt-1">กองกลาง</span>
         </button>
         <button id="dock-fuel" data-tab="fuel" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
-          <span class="text-lg leading-none">⛽</span>
-          <span class="text-[10px] font-bold mt-1">น้ำมัน</span>
+          <span class="text-base leading-none">⛽</span>
+          <span class="text-[9px] font-bold mt-1">น้ำมัน</span>
+        </button>
+        <button id="dock-bank" data-tab="bank" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
+          <span class="text-base leading-none">🏦</span>
+          <span class="text-[9px] font-bold mt-1">บัญชีจริง</span>
         </button>
         <button id="dock-more" data-tab="more" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
-          <span class="text-lg leading-none">⚙️</span>
-          <span class="text-[10px] font-bold mt-1">เพิ่มเติม</span>
+          <span class="text-base leading-none">⚙️</span>
+          <span class="text-[9px] font-bold mt-1">เพิ่มเติม</span>
         </button>
       </div>
-    </nav>
-  </div>
 
   <!-- ============================================================
        MODALS & APPLE BOTTOM SHEETS
