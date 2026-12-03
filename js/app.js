@@ -1,4 +1,4 @@
-// js/app.js — Ultimate Edition + Fund Withdrawal (Multi-item & Personal Split) + AIS Fibre 2-Month Rollover
+// js/app.js — Ultimate Edition + Weekly Fuel Tank (Demo Flow) + Fund Withdrawal + AIS Fibre Rollover
 import {
   MEMBERS,
   subscribeMonthData,
@@ -13,7 +13,6 @@ import {
   DAY_FULL_TH,
   formatBaht,
   calculateBillsSummary,
-  calculateFuelSummary,
   calculateSettlementPlan,
   getOrderedRoutines
 } from "./finance.js";
@@ -224,7 +223,7 @@ const AVATAR_FRAMES = [
 const BILL_COLORS = { rent: "#6366f1", water: "#06b6d4", electric: "#f59e0b", internet: "#10b981" };
 
 // ==========================================================================
-// 2. APP STATE & HELPERS
+// 2. APP STATE & WEEKLY FUEL / FUND CALCULATORS
 // ==========================================================================
 function getCurrentMonthKey(offsetMonths = 0) {
   const d = new Date();
@@ -260,6 +259,7 @@ const state = {
   globalData: null,
   fundTab: "weekly",
   activeFundWeek: 1,
+  activeFuelWeek: 1,
   billsExpanded: false,
   showAllRoutines: false,
   fundChart: null,
@@ -267,17 +267,36 @@ const state = {
   unsubGlobal: null
 };
 
+// คำนวณค่าน้ำมันรายสัปดาห์ (0% เมื่อยังไม่มีคนจ่าย, เพิ่มทีละ 25% ตามจำนวนคนโอนจริง)
+function getFuelRoundInfo(monthData, weekNum = state.activeFuelWeek) {
+  const raw = monthData?.fuelRounds?.[String(weekNum)] || {};
+  const totalAmount = Number(raw.totalAmount) || 0;
+  const note = raw.note || "เติม E20 เต็มถัง • ปั๊ม ปตท.";
+  const completed = Boolean(raw.completed);
+  const paidMembers = raw.paidMembers || {};
+  const perPerson = MEMBERS.length > 0 ? Math.round((totalAmount / MEMBERS.length) * 100) / 100 : 0;
+
+  const paidCount = MEMBERS.filter((m) => Boolean(paidMembers[m.id]?.paid)).length;
+  const collected = Math.round(
+    MEMBERS.reduce((sum, m) => {
+      const p = paidMembers[m.id];
+      return p?.paid ? sum + (Number(p.amount) || perPerson) : sum;
+    }, 0) * 100
+  ) / 100;
+  const remaining = completed ? 0 : Math.max(0, Math.round((totalAmount - collected) * 100) / 100);
+  const fillPct = completed ? 100 : (MEMBERS.length > 0 ? Math.round((paidCount / MEMBERS.length) * 100) : 0);
+
+  return { weekNum, totalAmount, note, completed, paidMembers, perPerson, paidCount, collected, remaining, fillPct };
+}
+
 function computeDepositDrivenFund(monthData) {
   const rate = Number(monthData?.weeklyTargetPerPerson) || 150;
-  const generalDeposits = cleanList(monthData?.fundDeposits).filter(
-    (d) => d.purpose !== "settle" && Number(d.amount) > 0
-  );
+  const generalDeposits = cleanList(monthData?.fundDeposits).filter((d) => d.purpose !== "settle" && Number(d.amount) > 0);
   const withdrawals = cleanList(monthData?.fundWithdrawals).filter((w) => Number(w.amount) > 0);
   const totalWithdrawals = Math.round(withdrawals.reduce((s, w) => s + Number(w.amount || 0), 0) * 100) / 100;
 
   const byMember = {};
   MEMBERS.forEach((m) => { byMember[m.id] = { total: 0, deposits: [] }; });
-
   generalDeposits.forEach((d) => {
     if (!byMember[d.memberId]) return;
     byMember[d.memberId].total = Math.round((byMember[d.memberId].total + Number(d.amount)) * 100) / 100;
@@ -619,6 +638,13 @@ async function deleteTransaction(type, txId) {
   } else if (type === "settlement") {
     const next = cleanList(state.monthData.settlements).filter((x) => x.id !== txId);
     patch.settlements = next.length > 0 ? next : placeholder;
+  } else if (type === "fuel") {
+    const [wkStr, memberId] = txId.split("::");
+    const fuelRounds = structuredClone(state.monthData.fuelRounds || {});
+    if (fuelRounds[wkStr]?.paidMembers?.[memberId]) {
+      delete fuelRounds[wkStr].paidMembers[memberId];
+      patch.fuelRounds = fuelRounds;
+    }
   }
 
   playMicroSound("alert");
@@ -748,12 +774,12 @@ function renderHomeTab() {
   document.getElementById("homeTileBillsAmt").textContent = myBill && myBill.unpaidAmount > 0 ? `ค้าง ${formatBaht(myBill.unpaidAmount)}` : "✅ จ่ายครบ";
   document.getElementById("homeTileBillsSub").textContent = `ทั้งบ้าน ${formatBaht(bills.totalBills)}`;
 
-  const fuel = calculateFuelSummary(state.monthData);
-  document.getElementById("homeTileFuelAmt").textContent = fuel.isFilled ? "✨ เต็มถัง" : `${fuel.fillPercent}%`;
-  document.getElementById("homeTileFuelSub").textContent = `${formatBaht(fuel.totalCost)} • หาร ${fuel.activeCount} คน`;
+  const fl = getFuelRoundInfo(state.monthData, state.activeFuelWeek);
+  document.getElementById("homeTileFuelAmt").textContent = fl.completed ? "✨ เสร็จสิ้น" : `${fl.fillPct}%`;
+  document.getElementById("homeTileFuelSub").textContent = `สัปดาห์ที่ ${fl.weekNum} • ${fl.paidCount}/${MEMBERS.length} คน`;
 }
 
-// --- TAB 2: BILLS (+ AIS FIBRE 2-MONTH ROLLOVER BANNER) ---
+// --- TAB 2: BILLS (+ AIS FIBRE 2-MONTH ROLLOVER) ---
 function renderBillsTab() {
   const summary = calculateBillsSummary(state.monthData);
   const rollover = state.monthData?.internetRollover || { enabled: false, prevAmount: 0, currentAmount: summary.perCategory.internet.total, prevLabel: "พ.ย.", dueDay: 28 };
@@ -858,7 +884,7 @@ function renderBillsTab() {
   });
 }
 
-// --- TAB 3: FUND (DEPOSIT-DRIVEN + FUND WITHDRAWAL + DELETE TRANSACTION) ---
+// --- TAB 3: FUND (DEPOSIT-DRIVEN + WITHDRAWAL + FULL HISTORY WITH FUEL SLIPS) ---
 function renderFundTab() {
   if (!state.monthData) return;
   const df = computeDepositDrivenFund(state.monthData);
@@ -870,7 +896,6 @@ function renderFundTab() {
   const settle = calculateSettlementPlan(cleanMonthForSettle);
   const pendingSettleAmt = settle.transfers.reduce((s, t) => s + t.amount, 0);
 
-  // KPI 1 แสดงยอดคงเหลือจริงในบัญชีกองกลาง (ยอดฝากเข้า - ยอดเบิกออก)
   document.getElementById("kpiBankCash").textContent = formatBaht(df.netBalance);
   document.getElementById("kpiOwedBack").textContent = formatBaht(settle.totalAdvances);
   document.getElementById("kpiUsableCash").textContent = formatBaht(pendingSettleAmt);
@@ -882,7 +907,7 @@ function renderFundTab() {
     document.getElementById(`fundView-${s}`).classList.toggle("hidden", s !== state.fundTab);
   });
 
-  // 1) Weekly View + ปุ่มเบิกเงินจากกองกลาง
+  // 1) Weekly View
   const wk = state.activeFundWeek;
   const rate = df.rate;
   const wkBox = document.getElementById("fundView-weekly");
@@ -956,11 +981,9 @@ function renderFundTab() {
   const stBox = document.getElementById("fundView-settle");
   stBox.innerHTML = `
     <div class="hero-card p-4 space-y-2.5">
-      <div class="flex items-center justify-between gap-2">
-        <div>
-          <div class="text-xs font-bold t-accent">⚖️ เคลียร์ยอดสำรองจ่าย</div>
-          <div class="text-[11px] t-muted mt-0.5">รวมสำรองจ่ายส่วนตัวเดือนนี้ ${formatBaht(settle.totalAdvances)}</div>
-        </div>
+      <div>
+        <div class="text-xs font-bold t-accent">⚖️ เคลียร์ยอดสำรองจ่าย</div>
+        <div class="text-[11px] t-muted mt-0.5">รวมสำรองจ่ายส่วนตัวเดือนนี้ ${formatBaht(settle.totalAdvances)}</div>
       </div>
       <div class="grid grid-cols-2 gap-2">
         <button id="openFundWithdrawBtn2" type="button" class="apple-sub py-2.5 px-2 rounded-xl text-xs font-bold t-accent">💸 เบิกจากกองกลาง</button>
@@ -989,7 +1012,7 @@ function renderFundTab() {
     });
   });
 
-  // 3) Unified History & Chart View (รวมเบิกกองกลาง + แยกเงินส่วนตัว + ปุ่มลบ)
+  // 3) Unified History & Chart View
   const bills = calculateBillsSummary(state.monthData);
   const totalOverview = bills.totalBills + df.totalCollected + df.totalWithdrawals + settle.totalAdvances;
   document.getElementById("fundDonutTotal").textContent = formatBaht(totalOverview);
@@ -1036,6 +1059,21 @@ function renderFundTab() {
       amountText: `+${formatBaht(bt.amount)}`,
       amountCls: "t-accent",
       slipUrl: bt.slipUrl || bt.url || ""
+    });
+  });
+
+  Object.entries(state.monthData.fuelRounds || {}).forEach(([wkStr, r]) => {
+    Object.entries(r?.paidMembers || {}).forEach(([mid, p]) => {
+      if (!p?.paid) return;
+      const m = getMemberById(mid);
+      historyItems.push({
+        id: `${wkStr}::${mid}`, type: "fuel", icon: "⛽",
+        title: `${m.name} • ค่าน้ำมัน สัปดาห์ที่ ${wkStr}`,
+        sub: `${m.emoji} ค่าน้ำมัน • ${p.date || "-"}`,
+        amountText: `+${formatBaht(p.amount)}`,
+        amountCls: "t-warning",
+        slipUrl: p.slipUrl || ""
+      });
     });
   });
 
@@ -1114,33 +1152,58 @@ function renderFundDonut(billsAmt, fundAmt, spendAmt) {
   });
 }
 
-// --- TAB 4: FUEL ---
+// --- TAB 4: WEEKLY FUEL TANK (100% MATCHING DEMO) ---
 function renderFuelTab() {
-  const fuel = calculateFuelSummary(state.monthData);
+  const fl = getFuelRoundInfo(state.monthData, state.activeFuelWeek);
   const prefs = getUserPrefs();
   const requestedTheme = THEMES.find((t) => t.id === prefs.theme) || THEMES[0];
   const themeObj = isThemeUnlocked(requestedTheme) ? requestedTheme : THEMES[0];
   const pal = themeObj[prefs.mode === "light" ? "light" : "dark"];
 
-  const fillPct = fuel.isFilled ? 100 : fuel.fillPercent;
-  const isFull = fuel.isFilled || fillPct >= 100;
+  const fillPct = fl.fillPct;
+  const isFull = fl.completed || fl.paidCount === MEMBERS.length;
   const fuelTop = isFull ? "#34d399" : pal.fuelTop;
   const fuelMid = isFull ? "#10b981" : pal.fuelMid;
   const fuelBot = isFull ? "#047857" : pal.fuelBot;
   const waveHex = encodeURIComponent(fuelTop);
   const waveSvg = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 20' preserveAspectRatio='none'%3E%3Cpath d='M0 10 Q 30 0 60 10 T 120 10 L 120 20 L 0 20 Z' fill='${waveHex}'/%3E%3C/svg%3E")`;
 
-  document.getElementById("fuelPerPersonBadge").textContent = `${formatBaht(fuel.perPerson)} / คน`;
+  let statusLabel = "ถังว่าง (0%)";
+  if (fl.completed) statusLabel = "✨ เติมน้ำมันเสร็จสิ้น (ปิดรอบแล้ว)";
+  else if (fillPct === 100) statusLabel = "เต็มถังแล้ว! พร้อมกดยืนยัน";
+  else if (fillPct >= 75) statusLabel = `เกือบเต็มถัง (${fillPct}%)`;
+  else if (fillPct >= 50) statusLabel = `ครึ่งถัง (${fillPct}%)`;
+  else if (fillPct > 0) statusLabel = `กำลังเติม (${fillPct}%)`;
+
+  const badgeEl = document.getElementById("fuelPerPersonBadge");
+  if (badgeEl) {
+    badgeEl.textContent = `${formatBaht(fl.perPerson)} / คน`;
+    if (badgeEl.previousElementSibling) {
+      badgeEl.previousElementSibling.textContent = "👥 แตะชื่อสมาชิกเพื่อโอน / แนบสลิป";
+    }
+  }
+
   const mainCard = document.getElementById("fuelMainCard");
   mainCard.innerHTML = `
+    <div class="flex gap-1.5">
+      ${[1, 2, 3, 4].map((w) => {
+        const wInfo = getFuelRoundInfo(state.monthData, w);
+        const active = w === fl.weekNum;
+        return `<button type="button" data-fuel-week="${w}" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold transition ${active ? "btn-accent" : "apple-sub t-muted"}">สัปดาห์ ${w}${wInfo.completed ? " ✓" : ""}</button>`;
+      }).join("")}
+    </div>
+
     <div class="flex items-start justify-between gap-2">
-      <div>
-        <div class="text-xs font-bold t-accent">⛽ ค่าน้ำมันประจำเดือน</div>
-        <div class="text-[11px] t-muted mt-0.5">หารเฉลี่ย ${fuel.activeCount} คน</div>
+      <div class="min-w-0">
+        <div class="text-xs font-bold t-accent">⛽ ค่าน้ำมัน สัปดาห์ที่ ${fl.weekNum}</div>
+        <div class="text-[11px] t-muted mt-0.5 truncate">${fl.note}</div>
       </div>
-      <div class="flex items-center gap-2">
-        <div class="text-right"><div class="text-xl font-black t-main">${formatBaht(fuel.totalCost)}</div></div>
-        <button id="editFuelBtn" type="button" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-accent">✏️ แก้ยอด</button>
+      <div class="flex items-center gap-2 flex-shrink-0">
+        <div class="text-right">
+          <div class="text-xl font-black t-main">${formatBaht(fl.totalAmount)}</div>
+          <div class="text-[10px] t-muted">หาร ${MEMBERS.length} คน</div>
+        </div>
+        <button id="editFuelBtn" type="button" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-accent">✏️ ตั้งค่า</button>
       </div>
     </div>
 
@@ -1150,9 +1213,9 @@ function renderFuelTab() {
           <span class="${isFull ? "t-success" : ""}">F</span><span>1/2</span><span class="${fillPct === 0 ? "t-danger" : ""}">E</span>
         </div>
         <div class="relative">
-          ${fuel.isFilled ? `<span class="fuel-sparkle text-amber-300 text-base" style="top:-8px; right:-10px;">✨</span><span class="fuel-sparkle text-emerald-400 text-sm" style="bottom:8px; left:-12px; animation-delay:0.5s;">✦</span><span class="fuel-sparkle text-yellow-300 text-sm" style="top:40%; right:-14px; animation-delay:1s;">✨</span>` : ""}
+          ${fl.completed ? `<span class="fuel-sparkle text-amber-300 text-base" style="top:-8px; right:-10px;">✨</span><span class="fuel-sparkle text-emerald-400 text-sm" style="bottom:8px; left:-12px; animation-delay:0.5s;">✦</span><span class="fuel-sparkle text-yellow-300 text-sm" style="top:40%; right:-14px; animation-delay:1s;">✨</span>` : ""}
           <div class="fuel-tank-cap"></div>
-          <div class="fuel-tank-shell ${fuel.isFilled ? "fuel-tank-completed" : ""}">
+          <div class="fuel-tank-shell ${fl.completed ? "fuel-tank-completed" : ""}">
             <div class="fuel-tank-gloss"></div>
             <div class="absolute inset-x-0 top-1/4 border-t border-dashed border-white/20 z-10 pointer-events-none"></div>
             <div class="absolute inset-x-0 top-1/2 border-t border-dashed border-white/30 z-10 pointer-events-none"></div>
@@ -1162,18 +1225,18 @@ function renderFuelTab() {
               ${fillPct > 10 ? `<span class="fuel-bubble" style="left:22%; width:6px; height:6px;"></span><span class="fuel-bubble" style="left:56%; width:5px; height:5px; animation-delay:0.8s;"></span><span class="fuel-bubble" style="left:74%; width:4px; height:4px; animation-delay:1.5s;"></span>` : ""}
             </div>
             <div class="absolute inset-0 flex flex-col items-center justify-center z-20 pointer-events-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]">
-              <span class="text-xl font-black text-white leading-none">${fuel.isFilled ? "DONE" : fillPct + "%"}</span>
-              <span class="text-[10px] font-bold text-white/90 mt-0.5">${fuel.activeCount}/${MEMBERS.length} คน</span>
+              <span class="text-xl font-black text-white leading-none">${fl.completed ? "DONE" : fillPct + "%"}</span>
+              <span class="text-[10px] font-bold text-white/90 mt-0.5">${fl.paidCount}/${MEMBERS.length} คน</span>
             </div>
           </div>
         </div>
       </div>
 
       <div class="flex-1 min-w-0 space-y-2">
-        <div class="text-xs font-extrabold ${isFull ? "t-success" : "t-accent"}">${fuel.isFilled ? "✨ เติมน้ำมันเสร็จสิ้น" : `กำลังหารค่าน้ำมัน (${fillPct}%)`}</div>
+        <div class="text-xs font-extrabold ${isFull ? "t-success" : "t-accent"}">${statusLabel}</div>
         <div class="space-y-1 text-[11px]">
-          <div class="flex justify-between"><span class="t-muted">ยอดรวม:</span><strong class="t-main">${formatBaht(fuel.totalCost)}</strong></div>
-          <div class="flex justify-between"><span class="t-muted">คนละ:</span><strong class="t-accent">${formatBaht(fuel.perPerson)}</strong></div>
+          <div class="flex justify-between"><span class="t-muted">โอนแล้ว:</span><strong class="t-success">${formatBaht(fl.collected)}</strong></div>
+          <div class="flex justify-between"><span class="t-muted">ค้างรับ:</span><strong class="${fl.remaining > 0 && !fl.completed ? "t-danger" : "t-success"}">${formatBaht(fl.remaining)}</strong></div>
         </div>
         <div class="w-full h-2 rounded-full overflow-hidden" style="background: var(--track-bg);">
           <div class="h-full rounded-full transition-all duration-700" style="width:${fillPct}%; background: linear-gradient(90deg, ${fuelMid}, ${fuelTop});"></div>
@@ -1181,47 +1244,84 @@ function renderFuelTab() {
       </div>
     </div>
 
-    <button id="confirmFuelBtn" type="button" class="w-full py-3 rounded-2xl text-xs font-bold active:scale-95 transition text-white shadow-lg" style="background: linear-gradient(135deg, #059669, #34d399);">
-      ${fuel.isFilled ? "🔄 รีเซ็ตสถานะเพื่อเริ่มรอบใหม่" : "✨ ยืนยันเติมน้ำมันเสร็จสิ้น (ปิดรอบ)"}
-    </button>
+    ${fl.completed
+      ? `<div class="grid grid-cols-2 gap-2">
+           <button id="reopenFuelBtn" type="button" class="apple-sub py-2.5 rounded-2xl text-xs font-bold t-muted">🔄 เปิดรอบนี้ใหม่</button>
+           <button id="nextFuelWeekBtn" type="button" class="btn-accent py-2.5 rounded-2xl text-xs font-bold">${fl.weekNum < 4 ? `+ สัปดาห์ที่ ${fl.weekNum + 1} ➡️` : "✓ ครบ 4 สัปดาห์"}</button>
+         </div>`
+      : `<button id="confirmFuelBtn" type="button" class="w-full py-3 rounded-2xl text-xs font-bold active:scale-95 transition text-white shadow-lg" style="background: linear-gradient(135deg, #059669, #34d399);">✨ ยืนยันเติมน้ำมันเสร็จสิ้น (ปิดรอบ)</button>`}
   `;
 
-  mainCard.querySelector("#editFuelBtn")?.addEventListener("click", openEditFuelSheet);
+  mainCard.querySelectorAll("[data-fuel-week]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      playMicroSound("tap");
+      state.activeFuelWeek = Number(btn.getAttribute("data-fuel-week"));
+      renderAllViews();
+    });
+  });
+
+  mainCard.querySelector("#editFuelBtn")?.addEventListener("click", () => openEditFuelRoundSheet(fl.weekNum));
+
   mainCard.querySelector("#confirmFuelBtn")?.addEventListener("click", async () => {
     if (!state.monthData) return;
-    const nextFuel = structuredClone(state.monthData.fuel || { totalCost: 0, participants: {}, isFilled: false });
-    nextFuel.isFilled = !nextFuel.isFilled;
-    playMicroSound(nextFuel.isFilled ? "success" : "tap");
-    const tasks = [updateMonthField(state.monthKey, { fuel: nextFuel })];
-    if (nextFuel.isFilled) {
-      spawnCelebration("aurora", 34);
-      const stats = { ...(state.globalData?.stats || {}) };
-      const uStat = getMemberStats(state.currentUserId);
-      uStat.fuelPaid = (uStat.fuelPaid || 0) + 1;
-      stats[state.currentUserId] = uStat;
-      tasks.push(updateGlobalField({ stats }));
+    const fuelRounds = structuredClone(state.monthData.fuelRounds || {});
+    fuelRounds[String(fl.weekNum)] = {
+      weekNum: fl.weekNum,
+      totalAmount: fl.totalAmount,
+      note: fl.note,
+      completed: true,
+      paidMembers: fl.paidMembers
+    };
+    const stats = { ...(state.globalData?.stats || {}) };
+    const uStat = getMemberStats(state.currentUserId);
+    uStat.fuelPaid = (uStat.fuelPaid || 0) + 1;
+    stats[state.currentUserId] = uStat;
+
+    playMicroSound("success"); spawnCelebration("aurora", 36);
+    showIsland(`เติมน้ำมัน สัปดาห์ที่ ${fl.weekNum} เสร็จสิ้นแล้ว!`, "⛽");
+    await Promise.all([updateMonthField(state.monthKey, { fuelRounds }), updateGlobalField({ stats })]);
+  });
+
+  mainCard.querySelector("#reopenFuelBtn")?.addEventListener("click", async () => {
+    const fuelRounds = structuredClone(state.monthData?.fuelRounds || {});
+    fuelRounds[String(fl.weekNum)] = { ...fl, completed: false };
+    playMicroSound("tap");
+    showIsland(`เปิดรอบค่าน้ำมัน สัปดาห์ที่ ${fl.weekNum} ใหม่แล้ว`, "🔄");
+    await updateMonthField(state.monthKey, { fuelRounds });
+  });
+
+  mainCard.querySelector("#nextFuelWeekBtn")?.addEventListener("click", () => {
+    if (fl.weekNum < 4) {
+      playMicroSound("tap");
+      state.activeFuelWeek = fl.weekNum + 1;
+      renderAllViews();
+      showIsland(`สลับไปยังค่าน้ำมัน สัปดาห์ที่ ${state.activeFuelWeek}`, "⛽");
     }
-    showIsland(nextFuel.isFilled ? "ยืนยันเติมน้ำมันเสร็จสิ้น!" : "รีเซ็ตรอบน้ำมันแล้ว", "⛽");
-    await Promise.all(tasks);
   });
 
   const grid = document.getElementById("fuelMembersGrid");
   grid.innerHTML = MEMBERS.map((m) => {
-    const active = fuel.activeMembers.some((am) => am.id === m.id);
+    const payInfo = fl.paidMembers[m.id];
+    const paid = Boolean(payInfo?.paid);
     const isMe = m.id === state.currentUserId;
     const mPrefs = getUserPrefs(m.id);
     const fObj = AVATAR_FRAMES.find((x) => x.id === mPrefs.avatarFrame) || AVATAR_FRAMES[0];
     const safeFrame = isCosmeticUnlocked(fObj.reqAch, m.id) ? fObj.id : "none";
+
     return `
-      <button type="button" data-fuel-member="${m.id}" class="glass-card p-3.5 text-center space-y-2 active:scale-95 transition ${isMe ? "my-card-highlight" : ""}">
+      <button type="button" data-fuel-pay-member="${m.id}" class="glass-card p-3.5 text-center space-y-2 active:scale-95 transition ${isMe ? "my-card-highlight" : ""}">
         <div class="flex justify-center">${avatarHTML(m.emoji, safeFrame, "w-10 h-10 text-lg")}</div>
         <div class="text-xs font-extrabold t-main truncate">${m.name}</div>
-        <div class="text-[10px] font-bold py-1 rounded-xl ${active ? "btn-accent" : "apple-sub t-muted"}">${active ? `✓ ร่วมหาร ${formatBaht(fuel.perPerson)}` : "ไม่ร่วมรอบนี้"}</div>
+        ${fl.completed
+          ? `<div class="text-[10px] font-bold py-1.5 rounded-xl apple-sub ${paid ? "t-success" : "t-muted"}">${paid ? "✅ โอนครบแล้ว" : "🔒 ปิดรอบแล้ว"}</div>`
+          : paid
+          ? `<div class="text-[10px] font-bold py-1.5 rounded-xl apple-sub t-success">✅ โอนครบ ${formatBaht(payInfo.amount || fl.perPerson)}</div>`
+          : `<div class="text-[10px] font-bold py-1.5 rounded-xl btn-accent">+ โอน ${formatBaht(fl.perPerson)}</div>`}
       </button>`;
   }).join("");
 
-  grid.querySelectorAll("[data-fuel-member]").forEach((btn) => {
-    btn.addEventListener("click", () => toggleFuelParticipant(btn.getAttribute("data-fuel-member")));
+  grid.querySelectorAll("[data-fuel-pay-member]").forEach((btn) => {
+    btn.addEventListener("click", () => openFuelPaySheet(btn.getAttribute("data-fuel-pay-member"), fl.weekNum));
   });
 }
 
@@ -1233,7 +1333,183 @@ function renderMoreTab() {
 }
 
 // ==========================================================================
-// 9. NEW SHEETS: FUND WITHDRAWAL (MULTI-ITEM + PERSONAL SPLIT) & AIS FIBRE ROLLOVER
+// 9. FUEL SHEETS (ตั้งค่ารอบรายสัปดาห์ & แนบสลิปโอนค่าน้ำมัน)
+// ==========================================================================
+function openEditFuelRoundSheet(weekNum) {
+  playMicroSound("tap");
+  const fl = getFuelRoundInfo(state.monthData, weekNum);
+  openSheet(
+    `⛽ ตั้งค่าค่าน้ำมัน สัปดาห์ที่ ${weekNum}`,
+    `
+    <div class="space-y-3">
+      <div>
+        <label class="text-[11px] font-bold t-muted">ยอดรวมค่าน้ำมันรอบนี้ (บาท)</label>
+        <input id="efTotalInput" type="number" step="0.01" value="${fl.totalAmount}" placeholder="เช่น 1000" class="w-full apple-sub rounded-xl px-3 py-2.5 text-base font-black t-accent outline-none mt-1" />
+      </div>
+      <div>
+        <label class="text-[11px] font-bold t-muted">รายละเอียด / ปั๊มที่เติม</label>
+        <input id="efNoteInput" type="text" value="${fl.note}" placeholder="เช่น เติม E20 เต็มถัง • ปั๊ม ปตท." class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none mt-1" />
+      </div>
+      <div class="apple-sub rounded-xl p-3 flex justify-between text-xs">
+        <span class="t-muted">หาร ${MEMBERS.length} คน ตกคนละ:</span>
+        <strong id="efPerPersonPreview" class="t-accent">${formatBaht(fl.perPerson)}</strong>
+      </div>
+      <button id="efSaveBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold">💾 บันทึกค่าน้ำมัน สัปดาห์ที่ ${weekNum}</button>
+    </div>
+  `
+  );
+
+  const body = document.getElementById("sheetBody");
+  const totalEl = body.querySelector("#efTotalInput");
+  totalEl.addEventListener("input", () => {
+    const val = parseFloat(totalEl.value) || 0;
+    body.querySelector("#efPerPersonPreview").textContent = formatBaht(val / MEMBERS.length);
+  });
+
+  body.querySelector("#efSaveBtn").addEventListener("click", async () => {
+    const totalAmount = Math.max(0, parseFloat(totalEl.value) || 0);
+    const note = body.querySelector("#efNoteInput").value.trim() || "เติมน้ำมันประจำสัปดาห์";
+    const fuelRounds = structuredClone(state.monthData?.fuelRounds || {});
+    fuelRounds[String(weekNum)] = {
+      weekNum,
+      totalAmount,
+      note,
+      completed: fl.completed,
+      paidMembers: fl.paidMembers
+    };
+    playMicroSound("success"); closeSheet();
+    showIsland(`ตั้งค่าน้ำมัน สัปดาห์ที่ ${weekNum} = ${formatBaht(totalAmount)}`, "⛽");
+    await updateMonthField(state.monthKey, { fuelRounds });
+  });
+}
+
+function openFuelPaySheet(memberId, weekNum) {
+  playMicroSound("tap");
+  const member = getMemberById(memberId);
+  const fl = getFuelRoundInfo(state.monthData, weekNum);
+  const existingPay = fl.paidMembers[memberId];
+
+  if (fl.totalAmount <= 0 && !existingPay?.paid) {
+    showIsland("กรุณากด '✏️ ตั้งค่า' ใส่ยอดค่าน้ำมันสัปดาห์นี้ก่อนครับ", "⚠️");
+    return openEditFuelRoundSheet(weekNum);
+  }
+
+  // ถ้าโอนครบแล้ว เปิดดูสลิปหรือกดยกเลิกสถานะได้
+  if (existingPay?.paid) {
+    openSheet(
+      `⛽ สถานะโอนค่าน้ำมัน สัปดาห์ที่ ${weekNum}`,
+      `
+      <div class="space-y-3 text-center">
+        <div class="apple-sub rounded-2xl p-3.5">
+          <div class="text-sm font-extrabold t-success">✅ ${member.emoji} ${member.name} โอนครบแล้ว</div>
+          <div class="text-xl font-black t-main mt-1">${formatBaht(existingPay.amount || fl.perPerson)}</div>
+          <div class="text-[10px] t-muted mt-0.5">วันที่บันทึก: ${existingPay.date || "-"}</div>
+        </div>
+        ${existingPay.slipUrl ? `<div class="apple-sub rounded-2xl p-2"><img src="${existingPay.slipUrl}" alt="สลิปค่าน้ำมัน" class="max-h-56 rounded-xl mx-auto object-contain" /></div>` : `<div class="text-xs t-muted">ไม่ได้แนบรูปสลิปไว้</div>`}
+        ${!fl.completed ? `<button id="fpUndoBtn" type="button" class="w-full py-2.5 rounded-2xl text-xs font-bold apple-sub t-danger">↩️ ยกเลิกสถานะโอนของ ${member.name}</button>` : ""}
+      </div>
+    `
+    );
+    document.getElementById("fpUndoBtn")?.addEventListener("click", async () => {
+      const fuelRounds = structuredClone(state.monthData?.fuelRounds || {});
+      if (fuelRounds[String(weekNum)]?.paidMembers?.[memberId]) {
+        delete fuelRounds[String(weekNum)].paidMembers[memberId];
+      }
+      playMicroSound("alert"); closeSheet();
+      showIsland(`ยกเลิกสถานะโอนของ ${member.name} แล้ว`, "↩️");
+      await updateMonthField(state.monthKey, { fuelRounds });
+    });
+    return;
+  }
+
+  if (fl.completed) {
+    return showIsland("รอบนี้ปิดแล้ว กดปุ่ม 'เปิดรอบนี้ใหม่' หากต้องการแก้ไข", "🔒");
+  }
+
+  let uploadedSlipUrl = "";
+  openSheet(
+    `⛽ โอนค่าน้ำมัน สัปดาห์ที่ ${weekNum}`,
+    `
+    <div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between">
+      <div><div class="text-xs font-bold t-accent">ยอดค่าน้ำมันที่ต้องโอน</div><div class="text-[10px] t-muted">${fl.note}</div></div>
+      <div class="text-2xl font-black t-accent">${formatBaht(fl.perPerson)}</div>
+    </div>
+    <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5">
+      <div id="fpQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div>
+      <div class="min-w-0 flex-1 space-y-1">
+        <div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div>
+        <div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div>
+        <button id="fpCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลขพร้อมเพย์</button>
+      </div>
+    </div>
+    <div class="space-y-2">
+      <label class="block text-[11px] font-bold t-muted">📎 แนบสลิปโอนเงินของ ${member.name} (ย่อภาพ + OCR + กันสลิปซ้ำ):</label>
+      <input id="fpSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
+      <div id="fpOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
+      <img id="fpSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" />
+      <button id="fpConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนค่าน้ำมัน ${formatBaht(fl.perPerson)}</button>
+    </div>
+  `,
+    `ผู้โอน: ${member.emoji} ${member.name}`
+  );
+
+  const body = document.getElementById("sheetBody");
+  setTimeout(() => renderPromptPayQr(body.querySelector("#fpQrCanvas"), fl.perPerson), 40);
+  body.querySelector("#fpCopyPpBtn").addEventListener("click", copyPromptPayId);
+
+  body.querySelector("#fpSlipInput").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const statusEl = body.querySelector("#fpOcrStatus");
+    const imgEl = body.querySelector("#fpSlipPreview");
+    statusEl.classList.remove("hidden");
+    statusEl.textContent = "🗜️ กำลังย่อภาพ & สแกน OCR...";
+    const compressed = await compressSlipImage(file);
+    imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
+    const ocr = await scanSlipAmount(compressed.dataUrl);
+    statusEl.textContent = ocr.amount ? `✅ อ่านยอดจากสลิปได้ ${formatBaht(ocr.amount)}` : "✅ อัปโหลดสลิปเรียบร้อย";
+    try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
+  });
+
+  body.querySelector("#fpConfirmBtn").addEventListener("click", async () => {
+    const fp = buildSlipFingerprint({ amount: fl.perPerson, dateStr: getThaiTodayStr(), note: `fuel_w${weekNum}_${memberId}` });
+    const existingHashes = state.monthData?.slipHashes || [];
+    if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
+      playMicroSound("alert"); triggerHaptic([35, 45, 35]);
+      return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫");
+    }
+
+    const fuelRounds = structuredClone(state.monthData?.fuelRounds || {});
+    const curRound = fuelRounds[String(weekNum)] || { weekNum, totalAmount: fl.totalAmount, note: fl.note, completed: false, paidMembers: {} };
+    if (!curRound.paidMembers) curRound.paidMembers = {};
+    curRound.paidMembers[memberId] = {
+      paid: true,
+      amount: fl.perPerson,
+      date: getThaiTodayStr(),
+      slipUrl: uploadedSlipUrl
+    };
+    fuelRounds[String(weekNum)] = curRound;
+
+    const stats = { ...(state.globalData?.stats || {}) };
+    const uStat = getMemberStats(memberId);
+    uStat.fastPay = (uStat.fastPay || 0) + 1;
+    if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
+    stats[memberId] = uStat;
+
+    playMicroSound("success"); spawnCelebration("confetti", 28); closeSheet();
+    showIsland(`${member.name} เติมเข้าถัง +${formatBaht(fl.perPerson)} แล้ว!`, "⛽");
+    await Promise.all([
+      updateMonthField(state.monthKey, {
+        fuelRounds,
+        slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes
+      }),
+      updateGlobalField({ stats })
+    ]);
+  });
+}
+
+// ==========================================================================
+// 10. FUND WITHDRAWAL, AIS FIBRE ROLLOVER & BILL/FUND PAY SHEETS
 // ==========================================================================
 function openFundWithdrawSheet() {
   playMicroSound("tap");
@@ -1242,22 +1518,19 @@ function openFundWithdrawSheet() {
 
   openSheet(
     "💸 เบิกเงินจากกองกลาง",
-    `
-    <div class="space-y-3">
+    `<div class="space-y-3">
       <div>
         <label class="text-[11px] font-bold t-muted">👤 ใครเป็นคนเบิกเงิน?</label>
         <select id="fwMemberSelect" class="w-full apple-sub rounded-xl px-3 py-2 text-xs font-bold t-main outline-none mt-1" style="background: var(--card-solid);">
           ${MEMBERS.map((m) => `<option value="${m.id}" ${m.id === state.currentUserId ? "selected" : ""}>${m.emoji} ${m.name}</option>`).join("")}
         </select>
       </div>
-
       <div class="space-y-1.5">
         <label class="text-[11px] font-bold t-muted">📎 แนบสลิปใบเสร็จ (สแกนยอด OCR อัตโนมัติ)</label>
         <input id="fwSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
         <div id="fwOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
         <img id="fwSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color:var(--card-border);" />
       </div>
-
       <div class="grid grid-cols-2 gap-2">
         <div>
           <label class="text-[11px] font-bold t-muted">ยอดรวมตามสลิป (บาท)</label>
@@ -1268,7 +1541,6 @@ function openFundWithdrawSheet() {
           <input id="fwDateInput" type="text" value="${getThaiTodayStr()}" class="w-full apple-sub rounded-xl px-3 py-2 text-sm t-main outline-none mt-1" />
         </div>
       </div>
-
       <div class="apple-sub rounded-2xl p-3 space-y-2">
         <label class="flex items-center gap-2 cursor-pointer">
           <input id="fwHasPersonal" type="checkbox" class="w-4 h-4 accent-sky-400" />
@@ -1279,7 +1551,6 @@ function openFundWithdrawSheet() {
           <input id="fwPersonalNote" type="text" placeholder="รายละเอียดของส่วนตัว" class="apple-sub rounded-xl px-2.5 py-2 text-xs t-main outline-none" />
         </div>
       </div>
-
       <div class="space-y-2">
         <div class="flex items-center justify-between">
           <span class="text-xs font-bold t-main">🛒 รายการสินค้าที่ซื้อเข้าบ้าน</span>
@@ -1287,7 +1558,6 @@ function openFundWithdrawSheet() {
         </div>
         <div id="fwItemsContainer" class="space-y-2"></div>
       </div>
-
       <div class="apple-sub rounded-2xl p-3.5 space-y-1">
         <div class="flex justify-between text-xs"><span class="t-muted">ยอดรวมสินค้าที่ระบุ:</span><strong id="fwItemsSumText" class="t-main">0 ฿</strong></div>
         <div class="flex justify-between text-sm font-black pt-1 border-t" style="border-color: var(--card-border);">
@@ -1295,10 +1565,8 @@ function openFundWithdrawSheet() {
           <span id="fwNetAmountText" class="t-accent">0 ฿</span>
         </div>
       </div>
-
       <button id="fwSaveBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันเบิกเงินจากกองกลาง</button>
-    </div>
-  `
+    </div>`
   );
 
   const body = document.getElementById("sheetBody");
@@ -1338,16 +1606,8 @@ function openFundWithdrawSheet() {
     calcNet();
   };
 
-  body.querySelector("#fwAddItemBtn").addEventListener("click", () => {
-    playMicroSound("tap");
-    draftItems.push({ name: "", category: "supplies", amount: "" });
-    renderItemRows();
-  });
-
-  hasPersonalEl.addEventListener("change", () => {
-    personalFieldsEl.classList.toggle("hidden", !hasPersonalEl.checked);
-    calcNet();
-  });
+  body.querySelector("#fwAddItemBtn").addEventListener("click", () => { playMicroSound("tap"); draftItems.push({ name: "", category: "supplies", amount: "" }); renderItemRows(); });
+  hasPersonalEl.addEventListener("change", () => { personalFieldsEl.classList.toggle("hidden", !hasPersonalEl.checked); calcNet(); });
   slipTotalEl.addEventListener("input", calcNet);
   personalAmtEl.addEventListener("input", calcNet);
 
@@ -1361,26 +1621,21 @@ function openFundWithdrawSheet() {
     const compressed = await compressSlipImage(file);
     imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
     const ocr = await scanSlipAmount(compressed.dataUrl, (p) => { statusEl.textContent = `🔍 สแกนยอดสลิป... ${p}%`; });
-    if (ocr.amount) {
-      slipTotalEl.value = ocr.amount;
-      calcNet();
-      statusEl.textContent = `✅ อ่านยอดจากสลิปได้ ${formatBaht(ocr.amount)}`;
-    } else {
-      statusEl.textContent = "✅ อัปโหลดสลิปเรียบร้อย กรอกยอดได้เลย";
-    }
+    if (ocr.amount) { slipTotalEl.value = ocr.amount; calcNet(); statusEl.textContent = `✅ อ่านยอดจากสลิปได้ ${formatBaht(ocr.amount)}`; }
+    else { statusEl.textContent = "✅ อัปโหลดสลิปเรียบร้อย กรอกยอดได้เลย"; }
     try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
   });
 
   body.querySelector("#fwSaveBtn").addEventListener("click", async () => {
     const { slipTotal, personalAmt, netAmount } = calcNet();
     if (netAmount <= 0) return showIsland("กรุณากรอกยอดเบิกเข้าบ้านให้มากกว่า 0 บาท", "⚠️");
-
     const memberId = body.querySelector("#fwMemberSelect").value;
     const dateStr = body.querySelector("#fwDateInput").value.trim() || getThaiTodayStr();
     const personalNote = body.querySelector("#fwPersonalNote").value.trim();
-    const validItems = draftItems
-      .map((it) => ({ name: it.name.trim() || WITHDRAW_CATEGORIES.find((c) => c.id === it.category)?.label || "ของใช้บ้าน", category: it.category, amount: parseFloat(it.amount) || 0 }))
-      .filter((it) => it.name);
+    const validItems = draftItems.map((it) => ({
+      name: it.name.trim() || WITHDRAW_CATEGORIES.find((c) => c.id === it.category)?.label || "ของใช้บ้าน",
+      category: it.category, amount: parseFloat(it.amount) || 0
+    })).filter((it) => it.name);
 
     const fp = buildSlipFingerprint({ amount: netAmount, dateStr, note: `fw_${memberId}_${validItems.map((x) => x.name).join("_")}` });
     const existingHashes = state.monthData?.slipHashes || [];
@@ -1389,23 +1644,11 @@ function openFundWithdrawSheet() {
       return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫");
     }
 
-    const fundWithdrawals = [
-      ...cleanList(state.monthData?.fundWithdrawals),
-      {
-        id: `fw_${Date.now()}`,
-        memberId,
-        date: dateStr,
-        slipTotal,
-        personalAmount: personalAmt,
-        personalNote,
-        amount: netAmount,
-        items: validItems,
-        summaryText: validItems.map((x) => x.name).join(", "),
-        slipUrl: uploadedSlipUrl,
-        url: uploadedSlipUrl
-      }
-    ];
-
+    const fundWithdrawals = [...cleanList(state.monthData?.fundWithdrawals), {
+      id: `fw_${Date.now()}`, memberId, date: dateStr, slipTotal, personalAmount: personalAmt, personalNote,
+      amount: netAmount, items: validItems, summaryText: validItems.map((x) => x.name).join(", "),
+      slipUrl: uploadedSlipUrl, url: uploadedSlipUrl
+    }];
     const stats = { ...(state.globalData?.stats || {}) };
     const uStat = getMemberStats(memberId);
     if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
@@ -1414,10 +1657,7 @@ function openFundWithdrawSheet() {
     playMicroSound("success"); spawnCelebration("confetti", 28); closeSheet();
     showIsland(`เบิกกองกลาง ${formatBaht(netAmount)} เรียบร้อยแล้ว`, "💸");
     await Promise.all([
-      updateMonthField(state.monthKey, {
-        fundWithdrawals,
-        slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes
-      }),
+      updateMonthField(state.monthKey, { fundWithdrawals, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }),
       updateGlobalField({ stats })
     ]);
   });
@@ -1432,48 +1672,23 @@ function openInternetRolloverSheet() {
 
   openSheet(
     "🌐 ตั้งค่าทบยอดเน็ต AIS Fibre (สูงสุด 2 เดือน)",
-    `
-    <div class="space-y-3">
+    `<div class="space-y-3">
       <label class="apple-sub rounded-2xl p-3 flex items-center gap-2.5 cursor-pointer">
         <input id="irEnabledCb" type="checkbox" class="w-4 h-4 accent-sky-400" ${r.enabled ? "checked" : ""} />
-        <div>
-          <div class="text-xs font-bold t-main">เปิดโหมดทบยอดเน็ต 2 เดือน</div>
-          <div class="text-[10px] t-muted">รวมยอดค้างเดือนก่อนเข้ากับยอดเดือนนี้เพื่อหาร 4 คน</div>
-        </div>
+        <div><div class="text-xs font-bold t-main">เปิดโหมดทบยอดเน็ต 2 เดือน</div><div class="text-[10px] t-muted">รวมยอดค้างเดือนก่อนเข้ากับยอดเดือนนี้เพื่อหาร 4 คน</div></div>
       </label>
-
       <div class="grid grid-cols-2 gap-2">
-        <div>
-          <label class="text-[11px] t-muted">ชื่อเดือนก่อน</label>
-          <input id="irPrevLabel" type="text" value="${r.prevLabel || "พ.ย."}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" />
-        </div>
-        <div>
-          <label class="text-[11px] t-muted">ครบกำหนดวันที่</label>
-          <input id="irDueDay" type="number" value="${r.dueDay || 28}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" />
-        </div>
+        <div><label class="text-[11px] t-muted">ชื่อเดือนก่อน</label><input id="irPrevLabel" type="text" value="${r.prevLabel || "พ.ย."}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" /></div>
+        <div><label class="text-[11px] t-muted">ครบกำหนดวันที่</label><input id="irDueDay" type="number" value="${r.dueDay || 28}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" /></div>
       </div>
-
-      <div>
-        <label class="text-[11px] t-muted">ยอดค้างเดือนก่อน (บาท) เช่น พ.ย. 666.96</label>
-        <input id="irPrevAmt" type="number" step="0.01" value="${r.prevAmount || 0}" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-warning outline-none mt-1" />
-      </div>
-
-      <div>
-        <label class="text-[11px] t-muted">ยอดเน็ตเดือนปัจจุบัน (บาท) เช่น 642</label>
-        <input id="irCurAmt" type="number" step="0.01" value="${r.currentAmount || 0}" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-accent outline-none mt-1" />
-      </div>
-
+      <div><label class="text-[11px] t-muted">ยอดค้างเดือนก่อน (บาท) เช่น พ.ย. 666.96</label><input id="irPrevAmt" type="number" step="0.01" value="${r.prevAmount || 0}" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-warning outline-none mt-1" /></div>
+      <div><label class="text-[11px] t-muted">ยอดเน็ตเดือนปัจจุบัน (บาท) เช่น 642</label><input id="irCurAmt" type="number" step="0.01" value="${r.currentAmount || 0}" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-accent outline-none mt-1" /></div>
       <div class="apple-sub rounded-2xl p-3 flex items-center justify-between">
-        <div>
-          <div class="text-xs font-bold t-main">ยอดเน็ตที่จะนำไปหารบิลบ้าน</div>
-          <div id="irPerPersonPreview" class="text-[10px] t-muted">หาร 4 คน = คนละ 0 ฿</div>
-        </div>
+        <div><div class="text-xs font-bold t-main">ยอดเน็ตที่จะนำไปหารบิลบ้าน</div><div id="irPerPersonPreview" class="text-[10px] t-muted">หาร 4 คน</div></div>
         <div id="irTotalPreview" class="text-xl font-black t-accent">0 ฿</div>
       </div>
-
       <button id="irSaveBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold">💾 บันทึกค่าเน็ต &amp; อัปเดตบิลบ้าน</button>
-    </div>
-  `
+    </div>`
   );
 
   const body = document.getElementById("sheetBody");
@@ -1497,9 +1712,7 @@ function openInternetRolloverSheet() {
   body.querySelector("#irSaveBtn").addEventListener("click", async () => {
     const { prev, cur, total } = updatePreview();
     const internetRollover = {
-      enabled: cb.checked,
-      prevAmount: prev,
-      currentAmount: cur,
+      enabled: cb.checked, prevAmount: prev, currentAmount: cur,
       prevLabel: body.querySelector("#irPrevLabel").value.trim() || "เดือนก่อน",
       dueDay: Number(body.querySelector("#irDueDay").value) || 28
     };
@@ -1510,9 +1723,6 @@ function openInternetRolloverSheet() {
   });
 }
 
-// ==========================================================================
-// 10. EXISTING TRANSACTION SHEETS (BILLS, WEEKLY FUND DEPOSIT & SETTLEMENT)
-// ==========================================================================
 function openHousePaySheet(memberId) {
   playMicroSound("tap");
   const member = getMemberById(memberId);
@@ -1521,7 +1731,6 @@ function openHousePaySheet(memberId) {
   const categories = BILL_CATEGORIES.map((c) => ({
     ...c, color: BILL_COLORS[c.key], perPerson: summary.perCategory[c.key].perPerson, paid: Boolean(status?.categories?.[c.key])
   }));
-
   const allMemberBillSlips = cleanList(state.monthData?.billTransactions?.length ? state.monthData.billTransactions : state.monthData?.billSlips);
   const existingSlips = allMemberBillSlips.filter((t) => t.memberId === member.id);
 
@@ -1530,18 +1739,15 @@ function openHousePaySheet(memberId) {
 
   openSheet(
     "🧾 แนบสลิปจ่ายค่าบ้าน",
-    `
-    <div class="seg-2">
+    `<div class="seg-2">
       <div id="hpModePill" class="seg-2-pill"></div>
       <button id="hpBtnAll" type="button" class="seg-btn" style="color: var(--accent-text);">💰 จ่ายรวมก้อนเดียว</button>
       <button id="hpBtnSplit" type="button" class="seg-btn t-muted">🧾 จ่ายแยกตามหมวด</button>
     </div>
-
     <div id="hpLumpBox" class="apple-sub rounded-2xl p-3.5 space-y-2">
       <div class="text-[11px] font-bold t-accent">📋 รายละเอียดที่มาของยอดที่ต้องโอน:</div>
       <div id="hpLumpList" class="space-y-1.5 text-xs"></div>
     </div>
-
     <div id="hpSplitBox" class="hidden apple-sub rounded-2xl p-3.5 space-y-2">
       <div class="text-[11px] font-bold t-muted">ติ๊กเลือกรายการบิลที่จะจ่ายในสลิปนี้:</div>
       <div class="space-y-1.5">
@@ -1557,53 +1763,38 @@ function openHousePaySheet(memberId) {
           </label>`).join("")}
       </div>
     </div>
-
     <div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between">
-      <div>
-        <div class="text-xs font-bold t-accent">ยอดที่ต้องโอนรอบนี้</div>
-        <div id="hpSummarySub" class="text-[10px] t-muted">รวมทุกรายการที่ค้าง</div>
-      </div>
+      <div><div class="text-xs font-bold t-accent">ยอดที่ต้องโอนรอบนี้</div><div id="hpSummarySub" class="text-[10px] t-muted">รวมทุกรายการที่ค้าง</div></div>
       <div id="hpTotalPreview" class="text-2xl font-black t-accent">0 ฿</div>
     </div>
-
     <div id="hpQrBox" class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5">
       <div id="hpQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm flex items-center justify-center [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div>
       <div class="min-w-0 flex-1 space-y-1">
         <div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div>
         <div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div>
-        <div class="text-[10px] t-muted">สแกนปุ๊บ ยอดล็อกอัตโนมัติ</div>
-        <button id="hpCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold active:scale-95 transition" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลขพร้อมเพย์</button>
+        <button id="hpCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลขพร้อมเพย์</button>
       </div>
     </div>
-
     <div id="hpSlipSection" class="space-y-2">
-      <label class="block text-[11px] font-bold t-muted">📎 แนบสลิปโอนเงินของ ${member.name} (ย่อภาพ + OCR + กันสลิปซ้ำ):</label>
+      <label class="block text-[11px] font-bold t-muted">📎 แนบสลิปโอนเงินของ ${member.name}:</label>
       <input id="hpSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
       <div id="hpOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
       <img id="hpSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" />
       <button id="hpConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันแนบสลิป &amp; บันทึกจ่ายบิล</button>
     </div>
-
     ${existingSlips.length > 0 ? `
       <div class="pt-2 space-y-1.5 border-t" style="border-color: var(--card-border);">
-        <div class="text-[11px] font-bold t-muted">🖼️ สลิปที่แนบแล้วของ ${member.name} ในเดือนนี้:</div>
+        <div class="text-[11px] font-bold t-muted">🖼️ สลิปที่แนบแล้วของ ${member.name}:</div>
         ${existingSlips.map((s) => {
           const sUrl = s.slipUrl || s.url || "";
-          return `
-          <div class="apple-sub rounded-xl p-2.5 flex items-center justify-between text-xs">
-            <div class="min-w-0"><div class="font-bold t-main truncate">${s.label}</div><div class="text-[10px] t-muted">${s.date || "-"} • ${formatBaht(s.amount)}</div></div>
-            ${sUrl ? `<button type="button" data-hp-view-slip="${sUrl}" data-hp-slip-title="${member.name} • ${s.label}" class="apple-sub px-2.5 py-1 rounded-lg text-[10px] font-bold t-accent">ดูสลิป</button>` : ""}
-          </div>`;
+          return `<div class="apple-sub rounded-xl p-2.5 flex items-center justify-between text-xs"><div class="min-w-0"><div class="font-bold t-main truncate">${s.label}</div><div class="text-[10px] t-muted">${s.date || "-"} • ${formatBaht(s.amount)}</div></div>${sUrl ? `<button type="button" data-hp-view-slip="${sUrl}" data-hp-slip-title="${member.name} • ${s.label}" class="apple-sub px-2.5 py-1 rounded-lg text-[10px] font-bold t-accent">ดูสลิป</button>` : ""}</div>`;
         }).join("")}
-      </div>` : ""}
-  `,
+      </div>` : ""}`,
     `ผู้จ่าย: ${member.emoji} ${member.name}`
   );
 
   const body = document.getElementById("sheetBody");
-  body.querySelectorAll("[data-hp-view-slip]").forEach((btn) => {
-    btn.addEventListener("click", () => openSlipViewer(btn.getAttribute("data-hp-view-slip"), btn.getAttribute("data-hp-slip-title")));
-  });
+  body.querySelectorAll("[data-hp-view-slip]").forEach((btn) => btn.addEventListener("click", () => openSlipViewer(btn.getAttribute("data-hp-view-slip"), btn.getAttribute("data-hp-slip-title"))));
 
   const getSelection = () => {
     if (payMode === "all") {
@@ -1618,19 +1809,10 @@ function openHousePaySheet(memberId) {
   const refreshTotals = () => {
     const { items, sum } = getSelection();
     const lumpEl = body.querySelector("#hpLumpList");
-    if (items.length === 0) {
-      lumpEl.innerHTML = `<div class="t-success font-bold text-center py-1">✅ จ่ายครบทุกหมวดในเดือนนี้แล้ว</div>`;
-    } else {
-      lumpEl.innerHTML = items.map((c) => `
-        <div class="flex items-center justify-between">
-          <span class="flex items-center gap-1.5 t-main"><span class="w-2 h-2 rounded-full" style="background:${c.color};"></span>${c.label}</span>
-          <span class="font-bold t-main">${formatBaht(c.perPerson)}</span>
-        </div>`).join("") + `
-        <div class="border-t pt-1.5 mt-1.5 flex items-center justify-between font-extrabold" style="border-color: var(--card-border);">
-          <span class="t-accent">รวมทั้งหมด (${items.length} รายการ)</span>
-          <span class="t-accent">${formatBaht(sum)}</span>
-        </div>`;
-    }
+    lumpEl.innerHTML = items.length === 0
+      ? `<div class="t-success font-bold text-center py-1">✅ จ่ายครบทุกหมวดในเดือนนี้แล้ว</div>`
+      : items.map((c) => `<div class="flex items-center justify-between"><span class="flex items-center gap-1.5 t-main"><span class="w-2 h-2 rounded-full" style="background:${c.color};"></span>${c.label}</span><span class="font-bold t-main">${formatBaht(c.perPerson)}</span></div>`).join("") +
+        `<div class="border-t pt-1.5 mt-1.5 flex items-center justify-between font-extrabold" style="border-color: var(--card-border);"><span class="t-accent">รวมทั้งหมด (${items.length} รายการ)</span><span class="t-accent">${formatBaht(sum)}</span></div>`;
     body.querySelector("#hpSummarySub").textContent = items.length ? `รวม ${items.length} รายการที่เลือก` : "ไม่มียอดค้างชำระ";
     body.querySelector("#hpTotalPreview").textContent = formatBaht(sum);
     const hasPay = sum > 0;
@@ -1659,11 +1841,9 @@ function openHousePaySheet(memberId) {
     if (!file) return;
     const statusEl = body.querySelector("#hpOcrStatus");
     const imgEl = body.querySelector("#hpSlipPreview");
-    statusEl.classList.remove("hidden");
-    statusEl.textContent = "🗜️ กำลังย่อขนาดภาพสลิป...";
+    statusEl.classList.remove("hidden"); statusEl.textContent = "🗜️ กำลังย่อขนาดภาพสลิป...";
     const compressed = await compressSlipImage(file);
     imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
-    statusEl.textContent = "🔍 กำลังสแกนยอดเงินด้วย OCR...";
     const ocr = await scanSlipAmount(compressed.dataUrl, (p) => { statusEl.textContent = `🔍 กำลังสแกนสลิป... ${p}%`; });
     statusEl.textContent = ocr.amount ? `✅ อ่านยอดจากสลิปได้ ${formatBaht(ocr.amount)}` : "✅ อัปโหลดสลิปพร้อมบันทึก";
     try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
@@ -1684,11 +1864,7 @@ function openHousePaySheet(memberId) {
     ids.forEach((k) => { memberBills[member.id][k] = true; });
 
     const labelStr = payMode === "all" ? "จ่ายบิลรวมทุกหมวด" : items.map((c) => c.label).join(", ");
-    const newBillEntry = {
-      id: `btx_${Date.now()}`, memberId: member.id, amount: sum, date: getThaiTodayStr(),
-      label: labelStr, slipUrl: uploadedSlipUrl, url: uploadedSlipUrl
-    };
-    const billTransactions = [...allMemberBillSlips, newBillEntry];
+    const billTransactions = [...allMemberBillSlips, { id: `btx_${Date.now()}`, memberId: member.id, amount: sum, date: getThaiTodayStr(), label: labelStr, slipUrl: uploadedSlipUrl, url: uploadedSlipUrl }];
 
     const allFourPaid = BILL_CATEGORIES.every((c) => Boolean(memberBills[member.id][c.key]));
     const stats = { ...(state.globalData?.stats || {}) };
@@ -1701,10 +1877,7 @@ function openHousePaySheet(memberId) {
     playMicroSound("success"); spawnCelebration("confetti", 34); closeSheet();
     showIsland(`${member.name} จ่ายค่าบ้าน ${formatBaht(sum)} สำเร็จ!`, "🏠");
     await Promise.all([
-      updateMonthField(state.monthKey, {
-        memberBills, billTransactions, billSlips: billTransactions,
-        slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes
-      }),
+      updateMonthField(state.monthKey, { memberBills, billTransactions, billSlips: billTransactions, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }),
       updateGlobalField({ stats })
     ]);
   });
@@ -1720,8 +1893,7 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
 
   openSheet(
     `💎 โอนเข้ากองกลาง (สัปดาห์ที่ ${weekNum})`,
-    `
-    <div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between">
+    `<div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between">
       <div><div class="text-xs font-bold t-accent">ยอดโอนเข้าบัญชี</div><div class="text-[10px] t-muted">บันทึกเข้าประวัติและอัปเดตสถานะอัตโนมัติ</div></div>
       <input id="wfAmtInput" type="number" step="0.01" class="apple-sub rounded-xl px-2.5 py-1.5 text-lg font-black t-accent w-28 text-right outline-none" value="${defaultAmt}" />
     </div>
@@ -1739,8 +1911,7 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
       <div id="wfOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
       <img id="wfSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" />
       <button id="wfConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนเข้ากองกลาง</button>
-    </div>
-  `,
+    </div>`,
     `ผู้โอน: ${member.emoji} ${member.name}`
   );
 
@@ -1756,8 +1927,7 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
     if (!file) return;
     const statusEl = body.querySelector("#wfOcrStatus");
     const imgEl = body.querySelector("#wfSlipPreview");
-    statusEl.classList.remove("hidden");
-    statusEl.textContent = "🗜️ กำลังย่อภาพ & สแกน OCR...";
+    statusEl.classList.remove("hidden"); statusEl.textContent = "🗜️ กำลังย่อภาพ & สแกน OCR...";
     const compressed = await compressSlipImage(file);
     imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
     const ocr = await scanSlipAmount(compressed.dataUrl);
@@ -1769,7 +1939,6 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
   body.querySelector("#wfConfirmBtn").addEventListener("click", async () => {
     const amount = parseFloat(amtInput.value);
     if (!Number.isFinite(amount) || amount <= 0) return showIsland("กรุณากรอกยอดเงินให้ถูกต้อง", "⚠️");
-
     const fp = buildSlipFingerprint({ amount, dateStr: getThaiTodayStr(), note: `fund_${member.id}_w${weekNum}` });
     const existingHashes = state.monthData?.slipHashes || [];
     if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
@@ -1777,11 +1946,10 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
       return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫");
     }
 
-    const fundDeposits = [
-      ...cleanList(state.monthData?.fundDeposits),
-      { id: `fd_${Date.now()}`, memberId: member.id, amount, date: getThaiTodayStr(), note: `สมทบกองกลาง สัปดาห์ ${weekNum}`, purpose: "general", slipUrl: uploadedSlipUrl, url: uploadedSlipUrl }
-    ];
-
+    const fundDeposits = [...cleanList(state.monthData?.fundDeposits), {
+      id: `fd_${Date.now()}`, memberId: member.id, amount, date: getThaiTodayStr(),
+      note: `สมทบกองกลาง สัปดาห์ ${weekNum}`, purpose: "general", slipUrl: uploadedSlipUrl, url: uploadedSlipUrl
+    }];
     const stats = { ...(state.globalData?.stats || {}) };
     const uStat = getMemberStats(member.id);
     uStat.fastPay = (uStat.fastPay || 0) + 1;
@@ -1805,8 +1973,7 @@ function openSettlementPaySheet(fromId, toId, amount) {
 
   openSheet(
     "⚖️ โอนเคลียร์ยอด & แนบสลิป",
-    `
-    <div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between">
+    `<div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between">
       <div><div class="text-xs font-bold t-main">${fromM.emoji} ${fromM.name} ➔ ${toM.emoji} ${toM.name}</div><div class="text-[10px] t-muted">ยอดโอนคืนสำรองจ่าย</div></div>
       <div class="text-xl font-black t-warning">${formatBaht(amount)}</div>
     </div>
@@ -1820,8 +1987,7 @@ function openSettlementPaySheet(fromId, toId, amount) {
     </div>
     <input id="stSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
     <img id="stSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" />
-    <button id="stConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนคืนแล้ว</button>
-  `
+    <button id="stConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนคืนแล้ว</button>`
   );
 
   const body = document.getElementById("sheetBody");
@@ -1836,10 +2002,10 @@ function openSettlementPaySheet(fromId, toId, amount) {
     try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
   });
   body.querySelector("#stConfirmBtn").addEventListener("click", async () => {
-    const settlements = [
-      ...cleanList(state.monthData?.settlements),
-      { id: `st_${Date.now()}`, fromId, toId, fromLabel: fromM.name, toLabel: toM.name, note: `${fromM.name} โอนคืนให้ ${toM.name}`, amount, date: getThaiTodayStr(), slipUrl: uploadedSlipUrl, url: uploadedSlipUrl }
-    ];
+    const settlements = [...cleanList(state.monthData?.settlements), {
+      id: `st_${Date.now()}`, fromId, toId, fromLabel: fromM.name, toLabel: toM.name,
+      note: `${fromM.name} โอนคืนให้ ${toM.name}`, amount, date: getThaiTodayStr(), slipUrl: uploadedSlipUrl, url: uploadedSlipUrl
+    }];
     const tasks = [updateMonthField(state.monthKey, { settlements })];
     if (uploadedSlipUrl) {
       const stats = { ...(state.globalData?.stats || {}) };
@@ -1871,12 +2037,10 @@ async function completeRoutine(routineId) {
   const idx = routines.findIndex((r) => r.id === routineId);
   if (idx === -1) return;
   routines[idx] = { ...routines[idx], doneThisWeek: true };
-
   const stats = { ...(state.globalData.stats || {}) };
   const uStat = getMemberStats(state.currentUserId);
   uStat.dutyDone = (uStat.dutyDone || 0) + 1;
   stats[state.currentUserId] = uStat;
-
   playMicroSound("success"); triggerHaptic(18); spawnCelebration("confetti", 28);
   showIsland(`ทำ "${routines[idx].title}" เสร็จแล้ว!`, "✅");
   await updateGlobalField({ routines, stats });
@@ -1895,14 +2059,6 @@ async function advanceRoutineQueue(routineId) {
   await updateGlobalField({ routines });
 }
 
-async function toggleFuelParticipant(memberId) {
-  if (!state.monthData) return;
-  const fuel = structuredClone(state.monthData.fuel || { totalCost: 0, participants: {}, isFilled: false });
-  fuel.participants[memberId] = fuel.participants?.[memberId] === false;
-  playMicroSound("tap");
-  await updateMonthField(state.monthKey, { fuel });
-}
-
 function openCosmeticSheet() {
   playMicroSound("tap");
   const prefs = getUserPrefs();
@@ -1917,41 +2073,35 @@ function openCosmeticSheet() {
 
   openSheet(
     "🎨 Cosmetic Studio",
-    `
-    <div class="seg-2">
+    `<div class="seg-2">
       <div class="seg-2-pill" style="transform: translateX(${mode === "light" ? "0%" : "100%"});"></div>
       <button type="button" data-set-mode="light" class="seg-btn" style="color:${mode === "light" ? "var(--accent-text)" : "var(--text-sub)"};">☀️ โหมดสว่าง</button>
       <button type="button" data-set-mode="dark" class="seg-btn" style="color:${mode === "dark" ? "var(--accent-text)" : "var(--text-sub)"};">🌙 โหมดมืด</button>
     </div>
-
     <div class="text-xs font-extrabold t-main pt-2">🪩 พื้นผิวการ์ด (ปลดล็อกตามความ Rare)</div>
     <div class="grid grid-cols-2 gap-2">
       ${SURFACE_OPTIONS.map((s) => {
         const unlocked = isCosmeticUnlocked(s.reqAch);
         const active = unlocked && prefs.surface === s.id;
-        return `
-          <button type="button" data-pick-surface="${s.id}" class="apple-sub p-2.5 rounded-2xl text-left border-2 ${unlocked ? "" : "opacity-55"}" style="border-color:${active ? "var(--accent)" : "var(--card-border)"};">
-            <div class="flex justify-between items-center gap-1"><span>${s.icon}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="${RARITY_STYLES[s.rarity]}">${s.rarity}</span></div>
-            <div class="text-xs font-bold t-main mt-1">${unlocked ? "" : "🔒 "}${s.name}</div>
-            <div class="text-[10px] t-muted leading-snug">${unlocked ? (active ? "✓ กำลังใช้งาน" : s.desc) : `เงื่อนไข: ${getAchTitle(s.reqAch)}`}</div>
-          </button>`;
+        return `<button type="button" data-pick-surface="${s.id}" class="apple-sub p-2.5 rounded-2xl text-left border-2 ${unlocked ? "" : "opacity-55"}" style="border-color:${active ? "var(--accent)" : "var(--card-border)"};">
+          <div class="flex justify-between items-center gap-1"><span>${s.icon}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="${RARITY_STYLES[s.rarity]}">${s.rarity}</span></div>
+          <div class="text-xs font-bold t-main mt-1">${unlocked ? "" : "🔒 "}${s.name}</div>
+          <div class="text-[10px] t-muted leading-snug">${unlocked ? (active ? "✓ กำลังใช้งาน" : s.desc) : `เงื่อนไข: ${getAchTitle(s.reqAch)}`}</div>
+        </button>`;
       }).join("")}
     </div>
-
     <div class="text-xs font-extrabold t-main pt-2">✨ Shader &amp; Overlay FX (ล็อกทั้งหมด)</div>
     <div class="grid grid-cols-2 gap-2">
       ${SHADER_FX_LIST.map((fx) => {
         const unlocked = isCosmeticUnlocked(fx.reqAch);
         const on = unlocked && Boolean(prefs.fx?.[fx.key]);
-        return `
-          <button type="button" data-toggle-fx="${fx.key}" class="apple-sub p-2.5 rounded-2xl text-left border-2 ${unlocked ? "" : "opacity-55"}" style="border-color:${on ? "var(--accent)" : "var(--card-border)"};">
-            <div class="flex justify-between items-center gap-1"><span>${fx.icon}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="${RARITY_STYLES[fx.rarity]}">${on ? "ON" : unlocked ? fx.rarity : "🔒 " + fx.rarity}</span></div>
-            <div class="text-xs font-bold t-main mt-1">${fx.name}</div>
-            <div class="text-[10px] t-muted leading-snug">${unlocked ? fx.desc : `เงื่อนไข: ${getAchTitle(fx.reqAch)}`}</div>
-          </button>`;
+        return `<button type="button" data-toggle-fx="${fx.key}" class="apple-sub p-2.5 rounded-2xl text-left border-2 ${unlocked ? "" : "opacity-55"}" style="border-color:${on ? "var(--accent)" : "var(--card-border)"};">
+          <div class="flex justify-between items-center gap-1"><span>${fx.icon}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="${RARITY_STYLES[fx.rarity]}">${on ? "ON" : unlocked ? fx.rarity : "🔒 " + fx.rarity}</span></div>
+          <div class="text-xs font-bold t-main mt-1">${fx.name}</div>
+          <div class="text-[10px] t-muted leading-snug">${unlocked ? fx.desc : `เงื่อนไข: ${getAchTitle(fx.reqAch)}`}</div>
+        </button>`;
       }).join("")}
     </div>
-
     <div class="text-xs font-extrabold t-main pt-2">🖼️ กรอบอวตารเรืองแสง</div>
     <div class="flex flex-wrap gap-2">
       ${AVATAR_FRAMES.map((f) => {
@@ -1960,33 +2110,26 @@ function openCosmeticSheet() {
         return `<button type="button" data-pick-frame="${f.id}" class="px-3 py-1.5 rounded-full text-xs font-bold ${active ? "btn-accent" : "apple-sub t-main"} ${unlocked ? "" : "opacity-55"}">${unlocked ? "" : "🔒 "}${f.name}</button>`;
       }).join("")}
     </div>
-
     ${tiers.map((tier) => {
       const list = THEMES.filter((t) => t.tier === tier.key);
-      return `
-        <div class="pt-2 space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <div class="text-xs font-extrabold t-main">${tier.label}</div>
-            <span class="text-[9px] font-bold px-2 py-0.5 rounded-full" style="${RARITY_STYLES[tier.rarity]}">${tier.rarity}</span>
-          </div>
-          <div class="grid grid-cols-2 gap-2">
-            ${list.map((t) => {
-              const p = t[mode];
-              const unlocked = isThemeUnlocked(t);
-              const active = unlocked && prefs.theme === t.id;
-              return `
-                <button type="button" data-pick-theme="${t.id}" class="apple-sub p-2 rounded-2xl text-left space-y-1 border-2 ${unlocked ? "" : "opacity-60"}" style="border-color:${active ? "var(--accent)" : "var(--card-border)"};">
-                  <div class="h-8 rounded-xl flex items-center justify-between px-2" style="background: linear-gradient(135deg, ${p.preview[0]}, ${p.preview[1]});">
-                    <span>${unlocked ? t.icon : "🔒"}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-black/50 text-white">${mode === "light" ? "Light" : "Dark"}</span>
-                  </div>
-                  <div class="text-xs font-bold t-main truncate">${t.name}</div>
-                  <div class="text-[9px] leading-tight ${unlocked ? "t-success font-bold" : "t-muted"}">${unlocked ? (active ? "✓ กำลังใช้งาน" : "ปลดล็อกแล้ว") : `🎯 ${t.missionText}`}</div>
-                </button>`;
-            }).join("")}
-          </div>
-        </div>`;
-    }).join("")}
-  `,
+      return `<div class="pt-2 space-y-2">
+        <div class="flex items-center justify-between gap-2"><div class="text-xs font-extrabold t-main">${tier.label}</div><span class="text-[9px] font-bold px-2 py-0.5 rounded-full" style="${RARITY_STYLES[tier.rarity]}">${tier.rarity}</span></div>
+        <div class="grid grid-cols-2 gap-2">
+          ${list.map((t) => {
+            const p = t[mode];
+            const unlocked = isThemeUnlocked(t);
+            const active = unlocked && prefs.theme === t.id;
+            return `<button type="button" data-pick-theme="${t.id}" class="apple-sub p-2 rounded-2xl text-left space-y-1 border-2 ${unlocked ? "" : "opacity-60"}" style="border-color:${active ? "var(--accent)" : "var(--card-border)"};">
+              <div class="h-8 rounded-xl flex items-center justify-between px-2" style="background: linear-gradient(135deg, ${p.preview[0]}, ${p.preview[1]});">
+                <span>${unlocked ? t.icon : "🔒"}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-black/50 text-white">${mode === "light" ? "Light" : "Dark"}</span>
+              </div>
+              <div class="text-xs font-bold t-main truncate">${t.name}</div>
+              <div class="text-[9px] leading-tight ${unlocked ? "t-success font-bold" : "t-muted"}">${unlocked ? (active ? "✓ กำลังใช้งาน" : "ปลดล็อกแล้ว") : `🎯 ${t.missionText}`}</div>
+            </button>`;
+          }).join("")}
+        </div>
+      </div>`;
+    }).join("")}`,
     `บันทึกแยกเฉพาะของ ${getActiveMember().name}`
   );
 
@@ -2034,21 +2177,19 @@ function openDutySettingsSheet() {
     <div class="space-y-2 pt-2">
       ${routines.map((r, rIdx) => {
         const qMembers = (r.queue || MEMBERS.map((m) => m.id)).map((id) => MEMBERS.find((m) => m.id === id)).filter(Boolean);
-        return `
-          <div class="apple-sub rounded-2xl p-3 space-y-2">
-            <div class="flex items-center justify-between">
-              <div><div class="text-xs font-bold t-main">${r.icon || "📌"} ${r.title}</div><div class="text-[10px] t-muted">ทุก${DAY_FULL_TH[r.dayOfWeek] || "-"}</div></div>
-              <button type="button" data-del-routine="${rIdx}" class="apple-sub px-2.5 py-1 rounded-xl text-[11px] font-bold t-danger">ลบ</button>
-            </div>
-            <div class="flex flex-wrap gap-1.5">
-              ${qMembers.map((m, qIdx) => `
-                <span class="px-2 py-1 rounded-full text-[10px] font-bold ${qIdx === (r.currentIndex % qMembers.length) ? "btn-accent" : "apple-sub t-main"}">
-                  ${qIdx + 1}. ${m.emoji} ${m.name}
-                  ${qIdx > 0 ? `<button type="button" data-move-q="${rIdx}:${qIdx}:up" class="ml-1">▲</button>` : ""}
-                  ${qIdx < qMembers.length - 1 ? `<button type="button" data-move-q="${rIdx}:${qIdx}:down" class="ml-1">▼</button>` : ""}
-                </span>`).join("")}
-            </div>
-          </div>`;
+        return `<div class="apple-sub rounded-2xl p-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <div><div class="text-xs font-bold t-main">${r.icon || "📌"} ${r.title}</div><div class="text-[10px] t-muted">ทุก${DAY_FULL_TH[r.dayOfWeek] || "-"}</div></div>
+            <button type="button" data-del-routine="${rIdx}" class="apple-sub px-2.5 py-1 rounded-xl text-[11px] font-bold t-danger">ลบ</button>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            ${qMembers.map((m, qIdx) => `<span class="px-2 py-1 rounded-full text-[10px] font-bold ${qIdx === (r.currentIndex % qMembers.length) ? "btn-accent" : "apple-sub t-main"}">
+              ${qIdx + 1}. ${m.emoji} ${m.name}
+              ${qIdx > 0 ? `<button type="button" data-move-q="${rIdx}:${qIdx}:up" class="ml-1">▲</button>` : ""}
+              ${qIdx < qMembers.length - 1 ? `<button type="button" data-move-q="${rIdx}:${qIdx}:down" class="ml-1">▼</button>` : ""}
+            </span>`).join("")}
+          </div>
+        </div>`;
       }).join("")}
     </div>`
   );
@@ -2116,7 +2257,6 @@ function openSlipOcrSheet() {
     const amount = parseFloat(body.querySelector("#advAmountInput").value);
     const dateStr = body.querySelector("#advDateInput").value.trim();
     if (!Number.isFinite(amount) || amount <= 0) return showIsland("กรุณากรอกยอดเงินให้ถูกต้องครับ", "⚠️");
-
     const fp = buildSlipFingerprint({ amount, dateStr, note: title });
     const existingHashes = state.monthData?.slipHashes || [];
     if (isDuplicateSlip(existingHashes, fp)) {
@@ -2156,22 +2296,6 @@ function openEditBillsSheet() {
     BILL_CATEGORIES.forEach((c) => { nextBills[c.key] = parseFloat(document.getElementById(`billInput_${c.key}`).value) || 0; });
     playMicroSound("success"); closeSheet(); showIsland("อัปเดตยอดบิลเรียบร้อย", "🧾");
     await updateMonthField(state.monthKey, { bills: nextBills });
-  });
-}
-
-function openEditFuelSheet() {
-  playMicroSound("tap");
-  openSheet(
-    "⛽ กรอกยอดค่าน้ำมัน",
-    `<input id="fuelCostInput" type="number" step="0.01" class="w-full apple-sub rounded-xl px-3 py-2.5 text-sm t-main outline-none" value="${Number(state.monthData?.fuel?.totalCost) || 0}" />
-     <button id="saveFuelCostBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold">บันทึกค่าน้ำมัน ✓</button>`
-  );
-  document.getElementById("saveFuelCostBtn")?.addEventListener("click", async () => {
-    const fuel = structuredClone(state.monthData?.fuel || { totalCost: 0, participants: {}, isFilled: false });
-    fuel.totalCost = parseFloat(document.getElementById("fuelCostInput").value) || 0;
-    fuel.isFilled = false;
-    playMicroSound("success"); closeSheet(); showIsland(`อัปเดตค่าน้ำมัน ${formatBaht(fuel.totalCost)}`, "⛽");
-    await updateMonthField(state.monthKey, { fuel });
   });
 }
 
