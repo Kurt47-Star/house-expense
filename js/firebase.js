@@ -1,4 +1,4 @@
-// js/firebase.js — Realtime Database Adapter (Deposits, Withdrawals, Rollover, Bill Slips & Stats)
+// js/firebase.js — Realtime Database Adapter (Weekly Fuel Rounds, Deposits, Withdrawals, Rollover & Slips)
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getDatabase,
@@ -9,7 +9,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 // ==========================================================================
-// 1. CONFIGURATION KEYS
+// 1. CONFIGURATION KEYS (ใส่ค่า firebaseConfig ของหมอให้ครบ)
 // ==========================================================================
 export const firebaseConfig = {
   apiKey: "YOUR_API_KEY",
@@ -94,6 +94,7 @@ export function createDefaultMonthData(monthKey) {
     fundWithdrawals: [],
     internetRollover: { enabled: false, prevAmount: 0, currentAmount: 0, prevLabel: "พ.ย.", dueDay: 28 },
     fuel: { totalCost: 0, participants: fuelParticipants, isFilled: false },
+    fuelRounds: {},
     advances: [],
     settlements: [],
     slipHashes: []
@@ -109,7 +110,7 @@ export function createDefaultGlobalData() {
 }
 
 // ==========================================================================
-// 3. INITIALIZE REALTIME DATABASE & MAP LEGACY DATA + SLIPS
+// 3. INITIALIZE REALTIME DATABASE & MAP LEGACY DATA + WEEKLY FUEL ROUNDS
 // ==========================================================================
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
@@ -178,7 +179,7 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     ? newNode.billSlips
     : legacyBillSlips;
 
-  // 3) ยอดโอนเข้ากองกลางจริง (fundDeposits) พร้อมรูปสลิป
+  // 3) ยอดโอนเข้ากองกลางจริง (fundDeposits)
   const legacyDeposits = Object.entries(legacyBill?.fundDeposits || {})
     .map(([id, dep]) => ({
       id,
@@ -196,7 +197,6 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     ? newNode.fundDeposits
     : legacyDeposits;
 
-  // คำนวณ weeklyFund อัตโนมัติจากยอดโอนเข้ากองกลางจริง (ไม่ใช้การติ๊กมือ)
   const weeklyTargetPerPerson = Number(newNode?.weeklyTargetPerPerson) || 150;
   const weeklyFund = structuredClone(base.weeklyFund);
   const depositSumByMember = {};
@@ -212,7 +212,7 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     }
   });
 
-  // 4) รายการสำรองจ่าย (fundExpenses) พร้อมสลิป
+  // 4) รายการสำรองจ่าย (fundExpenses)
   const legacyAdvances = Object.entries(legacyBill?.fundExpenses || {}).map(([id, exp]) => ({
     id,
     payerId: findMemberIdByName(exp.buyer),
@@ -227,7 +227,7 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     ? newNode.advances
     : legacyAdvances;
 
-  // 5) รายการโอนคืน (fundReimbursements) พร้อมสลิป
+  // 5) รายการโอนคืน (fundReimbursements)
   const legacySettlements = Object.entries(legacyBill?.fundReimbursements || {}).map(([id, r]) => ({
     id,
     fromId: r.fromMember === "กองกลาง" ? "fund" : findMemberIdByName(r.fromMember || ""),
@@ -242,26 +242,52 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     ? newNode.settlements
     : legacySettlements;
 
-  // 6) ค่าน้ำมันจาก fuelBills
-  let fuel = structuredClone(base.fuel);
+  // 6) ค่าน้ำมันรายสัปดาห์ (แปลงจาก legacy fuelBills + รวมกับ newNode.fuelRounds)
+  const legacyFuelRounds = {};
   const fuelList = Object.values(legacyBill?.fuelBills || {});
-  if (fuelList.length > 0) {
-    const latestFuel = fuelList[fuelList.length - 1];
-    const partMap = {};
-    MEMBERS.forEach((m) => {
-      partMap[m.id] = Array.isArray(latestFuel.participants)
-        ? latestFuel.participants.includes(m.id)
-        : true;
+  fuelList.forEach((fb, idx) => {
+    const matchWk = String(fb.title || "").match(/(\d+)/);
+    const wkNum = matchWk ? Math.min(4, Math.max(1, Number(matchWk[1]))) : Math.min(4, idx + 1);
+    const paidMembers = {};
+    Object.entries(fb.payments || {}).forEach(([mid, p]) => {
+      const paidAmt = Number(p?.paidAmount) || 0;
+      if (paidAmt > 0) {
+        const firstSlip = Object.values(p.slips || {})[0] || {};
+        paidMembers[mid] = {
+          paid: true,
+          amount: paidAmt,
+          date: firstSlip.date || "",
+          slipUrl: firstSlip.url || ""
+        };
+      }
     });
-    fuel = {
-      totalCost: Number(latestFuel.totalAmount) || 0,
-      participants: partMap,
-      isFilled: Boolean(latestFuel.completed)
+    legacyFuelRounds[String(wkNum)] = {
+      weekNum: wkNum,
+      totalAmount: Number(fb.totalAmount) || 0,
+      note: fb.note || "เติมน้ำมันประจำสัปดาห์",
+      completed: Boolean(fb.completed),
+      paidMembers
+    };
+  });
+
+  // ถ้ายอดเก่าเคยบันทึกไว้ใน newNode.fuel แต่ยังไม่มี fuelRounds ให้ยกมาใส่สัปดาห์ที่ 1
+  if (newNode?.fuel && Number(newNode.fuel.totalCost) > 0 && !newNode?.fuelRounds?.["1"] && !legacyFuelRounds["1"]) {
+    legacyFuelRounds["1"] = {
+      weekNum: 1,
+      totalAmount: Number(newNode.fuel.totalCost) || 0,
+      note: "เติมน้ำมันประจำสัปดาห์",
+      completed: Boolean(newNode.fuel.isFilled),
+      paidMembers: {}
     };
   }
-  if (newNode?.fuel) {
-    fuel = { ...fuel, ...newNode.fuel };
-  }
+
+  const fuelRounds = {
+    ...legacyFuelRounds,
+    ...(newNode?.fuelRounds && typeof newNode.fuelRounds === "object" ? newNode.fuelRounds : {})
+  };
+
+  let fuel = structuredClone(base.fuel);
+  if (newNode?.fuel) fuel = { ...fuel, ...newNode.fuel };
 
   return {
     ...base,
@@ -280,6 +306,7 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
       dueDay: 28
     },
     fuel,
+    fuelRounds,
     advances,
     settlements,
     slipHashes: Array.isArray(newNode?.slipHashes) ? newNode.slipHashes : []
