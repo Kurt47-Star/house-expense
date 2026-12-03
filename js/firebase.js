@@ -1,4 +1,4 @@
-// js/firebase.js — Realtime Database Adapter (Deposits, Bill Slips, Stats & Legacy Mapping)
+// js/firebase.js — Realtime Database Adapter (Deposits, Withdrawals, Rollover, Bill Slips & Stats)
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getDatabase,
@@ -9,7 +9,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 // ==========================================================================
-// 1. CONFIGURATION KEYS (ใส่ค่า firebaseConfig และเบอร์พร้อมเพย์จริงของหมอ)
+// 1. CONFIGURATION KEYS
 // ==========================================================================
 export const firebaseConfig = {
   apiKey: "YOUR_API_KEY",
@@ -91,6 +91,8 @@ export function createDefaultMonthData(monthKey) {
     weeklyTargetPerPerson: 150,
     weeklyFund: { w1: {}, w2: {}, w3: {}, w4: {} },
     fundDeposits: [],
+    fundWithdrawals: [],
+    internetRollover: { enabled: false, prevAmount: 0, currentAmount: 0, prevLabel: "พ.ย.", dueDay: 28 },
     fuel: { totalCost: 0, participants: fuelParticipants, isFilled: false },
     advances: [],
     settlements: [],
@@ -269,6 +271,14 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     weeklyTargetPerPerson,
     weeklyFund,
     fundDeposits,
+    fundWithdrawals: Array.isArray(newNode?.fundWithdrawals) ? newNode.fundWithdrawals : [],
+    internetRollover: newNode?.internetRollover || {
+      enabled: false,
+      prevAmount: 0,
+      currentAmount: bills.internet,
+      prevLabel: "พ.ย.",
+      dueDay: 28
+    },
     fuel,
     advances,
     settlements,
