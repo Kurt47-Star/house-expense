@@ -1,4 +1,4 @@
-// js/app.js — Ultimate Edition + Weekly Fuel Tank (Demo Flow) + Fund Withdrawal + AIS Fibre Rollover
+// js/app.js — Ultimate Edition + Real Bank (Krungthai NEXT Style) + Collapsible Home Fund + Weekly Fuel + Withdrawal
 import {
   MEMBERS,
   subscribeMonthData,
@@ -223,7 +223,7 @@ const AVATAR_FRAMES = [
 const BILL_COLORS = { rent: "#6366f1", water: "#06b6d4", electric: "#f59e0b", internet: "#10b981" };
 
 // ==========================================================================
-// 2. APP STATE & WEEKLY FUEL / FUND CALCULATORS
+// 2. APP STATE & CALCULATORS (FUND, FUEL & REAL BANK)
 // ==========================================================================
 function getCurrentMonthKey(offsetMonths = 0) {
   const d = new Date();
@@ -240,6 +240,11 @@ function formatMonthLabel(monthKey) {
 function getThaiTodayStr() {
   const d = new Date();
   return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear() + 543}`;
+}
+
+function getCurrentTimeStr() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 function cleanList(arr) {
@@ -262,12 +267,14 @@ const state = {
   activeFuelWeek: 1,
   billsExpanded: false,
   showAllRoutines: false,
+  homeFundExpanded: false,
+  hideBankBalance: false,
+  reconcileInput: "",
   fundChart: null,
   unsubMonth: null,
   unsubGlobal: null
 };
 
-// คำนวณค่าน้ำมันรายสัปดาห์ (0% เมื่อยังไม่มีคนจ่าย, เพิ่มทีละ 25% ตามจำนวนคนโอนจริง)
 function getFuelRoundInfo(monthData, weekNum = state.activeFuelWeek) {
   const raw = monthData?.fuelRounds?.[String(weekNum)] || {};
   const totalAmount = Number(raw.totalAmount) || 0;
@@ -317,6 +324,51 @@ function computeDepositDrivenFund(monthData) {
   };
 
   return { rate, totalCollected, totalWithdrawals, netBalance, generalDeposits, withdrawals, byMember, getWeekStatus };
+}
+
+// คำนวณยอดเงินในบัญชีจริง (Krungthai NEXT): เงินพักรอจ่ายบิล + กองกลางคงเหลือ + ค่าน้ำมันรอจ่าย
+function computeRealBankSummary(monthData) {
+  const billsSummary = calculateBillsSummary(monthData);
+  const df = computeDepositDrivenFund(monthData);
+  const payouts = monthData?.vendorPayouts || {};
+
+  // 1) เงินค่าบ้านที่เพื่อนโอนเข้ามาแล้ว vs เงินที่จ่ายออกให้เจ้าของบ้าน/AIS แล้ว
+  const billsCollectedFromMembers = Math.round(
+    billsSummary.memberStatus.reduce((s, m) => s + (Number(m.paidAmount) || 0), 0) * 100
+  ) / 100;
+
+  const vendorPaidOut = Math.round(
+    BILL_CATEGORIES.reduce((s, cat) => {
+      const p = payouts[cat.key];
+      if (!p?.paid) return s;
+      return s + (Number(p.amount) || billsSummary.perCategory[cat.key].total || 0);
+    }, 0) * 100
+  ) / 100;
+
+  const billsHolding = Math.round((billsCollectedFromMembers - vendorPaidOut) * 100) / 100;
+
+  // 2) ค่าน้ำมันที่เพื่อนโอนมาแล้วแต่ยังไม่ปิดรอบ (รอจ่ายปั๊ม)
+  let fuelHolding = 0;
+  [1, 2, 3, 4].forEach((w) => {
+    const info = getFuelRoundInfo(monthData, w);
+    if (!info.completed) fuelHolding += info.collected;
+  });
+  fuelHolding = Math.round(fuelHolding * 100) / 100;
+
+  // 3) ยอดที่ควรมีในบัญชีจริงตอนนี้
+  const expectedBankBalance = Math.round((billsHolding + df.netBalance + fuelHolding) * 100) / 100;
+
+  return {
+    billsSummary,
+    df,
+    payouts,
+    billsCollectedFromMembers,
+    vendorPaidOut,
+    billsHolding,
+    fundHolding: df.netBalance,
+    fuelHolding,
+    expectedBankBalance
+  };
 }
 
 function getUserPrefs(userId = state.currentUserId) {
@@ -373,10 +425,14 @@ function getAchTitle(achId) {
   return found ? `${found.icon} ${found.title}` : "รางวัลความสำเร็จ";
 }
 
-function copyPromptPayId() {
+function copyText(text, label = "ข้อมูล") {
   playMicroSound("tap");
-  navigator.clipboard?.writeText(HOUSE_PROMPTPAY_ID).catch(() => {});
-  showIsland(`คัดลอกเลขพร้อมเพย์ ${HOUSE_PROMPTPAY_ID} แล้ว`, "📋");
+  navigator.clipboard?.writeText(text).catch(() => {});
+  showIsland(`คัดลอก${label} (${text}) แล้ว`, "📋");
+}
+
+function copyPromptPayId() {
+  copyText(HOUSE_PROMPTPAY_ID, "เลขพร้อมเพย์");
 }
 
 // ==========================================================================
@@ -612,7 +668,7 @@ function openIdentityModal(isMandatory = false) {
 }
 
 // ==========================================================================
-// 7. DELETE TRANSACTION (ลบรายการที่ลงผิด/เกิน/เคลียร์แล้ว)
+// 7. DELETE TRANSACTION
 // ==========================================================================
 async function deleteTransaction(type, txId) {
   if (!state.monthData || !txId) return;
@@ -653,7 +709,7 @@ async function deleteTransaction(type, txId) {
 }
 
 // ==========================================================================
-// 8. RENDER ALL 5 TABS
+// 8. RENDER ALL 6 TABS (HOME, BILLS, FUND, FUEL, REAL BANK, MORE)
 // ==========================================================================
 function renderAllViews() {
   renderDateAndMonth();
@@ -661,6 +717,7 @@ function renderAllViews() {
   renderBillsTab();
   renderFundTab();
   renderFuelTab();
+  renderBankTab();
   renderMoreTab();
   syncCardEffects();
 }
@@ -673,7 +730,7 @@ function renderDateAndMonth() {
   document.querySelectorAll(".month-inline").forEach((el) => { el.textContent = mLabel; });
 }
 
-// --- TAB 1: HOME ---
+// --- TAB 1: HOME (COLLAPSIBLE WEEKLY FUND + NET FUND BALANCE) ---
 function renderHomeTab() {
   const routines = state.globalData?.routines || [];
   const ordered = getOrderedRoutines(routines);
@@ -736,6 +793,7 @@ function renderHomeTab() {
     });
   }
 
+  // Collapsible Weekly Fund Card + แสดงยอดคงเหลือในกองกลาง
   const df = computeDepositDrivenFund(state.monthData);
   const wk = state.activeFundWeek;
   const me = getActiveMember();
@@ -745,27 +803,41 @@ function renderHomeTab() {
   document.getElementById("homeWeeklyFundCard").innerHTML = `
     <div class="flex items-start justify-between gap-2">
       <div>
-        <div class="text-xs font-bold t-accent">💎 กองกลางรายสัปดาห์ (สัปดาห์ที่ ${wk})</div>
-        <div class="text-3xl font-black t-main mt-0.5">${formatBaht(df.rate)} <span class="text-sm font-bold t-accent">/ คน</span></div>
+        <div class="text-xs font-bold t-accent">💎 กองกลางคงเหลือ (สัปดาห์ที่ ${wk})</div>
+        <div class="text-3xl font-black t-main mt-0.5">${formatBaht(df.netBalance)}</div>
+        <div class="text-[10px] t-muted mt-0.5">เป้า ${formatBaht(df.rate)}/สัปดาห์ • เข้าบัญชีแล้ว ${paidCount}/${MEMBERS.length} คน</div>
       </div>
-      <button id="goFundFromHomeBtn" type="button" class="apple-sub px-2.5 py-1 rounded-full text-[10px] font-bold t-muted">เข้าบัญชีแล้ว ${paidCount}/${MEMBERS.length} ›</button>
-    </div>
-    <div class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-2" style="border-color: ${myStatus.isPaid ? "var(--success)" : "var(--warning)"};">
-      <div class="min-w-0">
-        <div class="text-[10px] t-muted">ยอดโอนเข้าบัญชีของคุณ: ${formatBaht(myStatus.deposited)}</div>
-        <div class="text-sm font-extrabold ${myStatus.isPaid ? "t-success" : "t-warning"}">${myStatus.isPaid ? "✅ โอนครบสัปดาห์นี้แล้ว" : `🔔 แจ้งเตือน: ค้างโอน ${formatBaht(myStatus.remainingForWeek)}`}</div>
+      <div class="flex items-center gap-1.5">
+        <button id="toggleHomeFundBtn" type="button" class="apple-sub px-2.5 py-1.5 rounded-full text-[10px] font-bold t-main active:scale-95 transition">
+          ${state.homeFundExpanded ? "ซ่อน ▴" : "ขยาย ▾"}
+        </button>
+        <button id="goFundFromHomeBtn" type="button" class="apple-sub px-2.5 py-1.5 rounded-full text-[10px] font-bold t-accent">จัดการ ›</button>
       </div>
-      ${myStatus.isPaid
-        ? `<span class="text-xs font-bold px-3 py-1.5 rounded-xl apple-sub t-success">เรียบร้อย</span>`
-        : `<button id="homeQuickPayFundBtn" type="button" class="btn-accent px-3.5 py-2 rounded-xl text-xs font-bold flex-shrink-0">โอน ${formatBaht(myStatus.remainingForWeek)}</button>`}
     </div>
-    <div class="grid grid-cols-2 gap-1.5">
-      ${MEMBERS.map((m) => {
-        const st = df.getWeekStatus(m.id, wk);
-        return `<div class="apple-sub rounded-xl px-2.5 py-1.5 flex items-center justify-between text-[11px]"><span class="font-bold t-main truncate">${m.emoji} ${m.name}</span><span class="${st.isPaid ? "t-success" : "t-warning"}">${st.isPaid ? "✅" : "🔔"}</span></div>`;
-      }).join("")}
-    </div>
+
+    ${state.homeFundExpanded ? `
+      <div class="space-y-2.5 pt-1">
+        <div class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-2" style="border-color: ${myStatus.isPaid ? "var(--success)" : "var(--warning)"};">
+          <div class="min-w-0">
+            <div class="text-[10px] t-muted">ยอดโอนเข้าบัญชีของคุณ: ${formatBaht(myStatus.deposited)}</div>
+            <div class="text-sm font-extrabold ${myStatus.isPaid ? "t-success" : "t-warning"}">${myStatus.isPaid ? "✅ โอนครบสัปดาห์นี้แล้ว" : `🔔 ค้างโอน ${formatBaht(myStatus.remainingForWeek)}`}</div>
+          </div>
+          ${myStatus.isPaid
+            ? `<span class="text-xs font-bold px-3 py-1.5 rounded-xl apple-sub t-success">เรียบร้อย</span>`
+            : `<button id="homeQuickPayFundBtn" type="button" class="btn-accent px-3.5 py-2 rounded-xl text-xs font-bold flex-shrink-0">โอน ${formatBaht(myStatus.remainingForWeek)}</button>`}
+        </div>
+        <div class="grid grid-cols-2 gap-1.5">
+          ${MEMBERS.map((m) => {
+            const st = df.getWeekStatus(m.id, wk);
+            return `<div class="apple-sub rounded-xl px-2.5 py-1.5 flex items-center justify-between text-[11px]"><span class="font-bold t-main truncate">${m.emoji} ${m.name}</span><span class="${st.isPaid ? "t-success" : "t-warning"}">${st.isPaid ? "✅" : "🔔"}</span></div>`;
+          }).join("")}
+        </div>
+      </div>
+    ` : ""}
   `;
+  document.getElementById("toggleHomeFundBtn")?.addEventListener("click", () => {
+    playMicroSound("tap"); state.homeFundExpanded = !state.homeFundExpanded; renderHomeTab(); syncCardEffects();
+  });
   document.getElementById("goFundFromHomeBtn")?.addEventListener("click", () => switchTab("fund"));
   document.getElementById("homeQuickPayFundBtn")?.addEventListener("click", () => openWeeklyFundPaySheet(me.id, wk, myStatus.remainingForWeek));
 
@@ -779,9 +851,12 @@ function renderHomeTab() {
   document.getElementById("homeTileFuelSub").textContent = `สัปดาห์ที่ ${fl.weekNum} • ${fl.paidCount}/${MEMBERS.length} คน`;
 }
 
-// --- TAB 2: BILLS (+ AIS FIBRE 2-MONTH ROLLOVER) ---
+// --- TAB 2: BILLS (LINKED WITH REAL BANK PAYOUT STATUS) ---
 function renderBillsTab() {
   const summary = calculateBillsSummary(state.monthData);
+  const payouts = state.monthData?.vendorPayouts || {};
+  const netPaidToVendor = Boolean(payouts.internet?.paid);
+  const allVendorPaid = BILL_CATEGORIES.every((c) => summary.perCategory[c.key].total <= 0 || Boolean(payouts[c.key]?.paid));
   const rollover = state.monthData?.internetRollover || { enabled: false, prevAmount: 0, currentAmount: summary.perCategory.internet.total, prevLabel: "พ.ย.", dueDay: 28 };
 
   document.getElementById("billsPerPersonHero").innerHTML = `${formatBaht(summary.totalPerPerson)} <span class="text-sm font-semibold t-accent">/คน</span>`;
@@ -789,7 +864,7 @@ function renderBillsTab() {
 
   document.getElementById("billBreakdownList").innerHTML = BILL_CATEGORIES.map((cat) => {
     const info = summary.perCategory[cat.key];
-    const lbl = cat.key === "internet" && rollover.enabled ? "ค่าเน็ต (ทบ 2 เดือน)" : cat.label;
+    const lbl = cat.key === "internet" && rollover.enabled && !netPaidToVendor ? "ค่าเน็ต (ทบ 2 เดือน)" : cat.label;
     return `
       <div class="apple-sub rounded-2xl p-2.5 flex items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 min-w-0">
@@ -805,8 +880,28 @@ function renderBillsTab() {
       <span class="w-2.5 h-2.5 rounded-full" style="background: ${BILL_COLORS[cat.key]};"></span>${cat.label}
     </span>`).join("");
 
-  const rolloverBannerHtml = rollover.enabled
-    ? `
+  // ถ้าจ่ายค่าเน็ตให้ AIS Fibre ในหน้าบัญชีจริงแล้ว ให้ซ่อนคำเตือนทบ 2 เดือนและแสดงว่าจ่ายเรียบร้อย
+  let rolloverBannerHtml = "";
+  if (allVendorPaid && summary.totalBills > 0) {
+    rolloverBannerHtml = `
+      <div class="glass-card p-3.5 flex items-center justify-between gap-2 border" style="border-color: var(--success);">
+        <div>
+          <div class="text-xs font-extrabold t-success">✅ จ่ายบิลบ้านครบทุกหมวดให้เจ้าของบ้าน &amp; AIS Fibre แล้ว</div>
+          <div class="text-[10px] t-muted mt-0.5">ดูหลักฐานสลิปโอนจ่ายทั้งหมดได้ที่แท็บ 🏦 บัญชีจริง</div>
+        </div>
+        <button id="goBankFromBillsBtn" type="button" class="apple-sub px-2.5 py-1.5 rounded-xl text-[10px] font-bold t-success flex-shrink-0">ดูสลิป ›</button>
+      </div>`;
+  } else if (netPaidToVendor) {
+    rolloverBannerHtml = `
+      <div class="glass-card p-3 flex items-center justify-between gap-2 border" style="border-color: var(--success);">
+        <div>
+          <div class="text-xs font-extrabold t-success">✅ ค่าเน็ต AIS Fibre จ่ายเรียบร้อยแล้ว</div>
+          <div class="text-[10px] t-muted">จ่ายเมื่อ ${payouts.internet.date || "-"} ${payouts.internet.time || ""} • ไม่มีค้างทบยอด</div>
+        </div>
+        ${payouts.internet.slipUrl ? `<button type="button" data-view-vendor-slip="${payouts.internet.slipUrl}" class="apple-sub px-2.5 py-1 rounded-xl text-[10px] font-bold t-accent">🖼️ สลิป</button>` : ""}
+      </div>`;
+  } else if (rollover.enabled) {
+    rolloverBannerHtml = `
       <div class="glass-card p-3.5 space-y-2 border" style="border-color: var(--warning);">
         <div class="flex items-start justify-between gap-2">
           <div>
@@ -817,17 +912,19 @@ function renderBillsTab() {
         </div>
         <div class="apple-sub rounded-xl px-3 py-2 text-[11px] t-muted leading-relaxed">
           🔄 ค้าง${rollover.prevLabel || "เดือนก่อน"} (${formatBaht(rollover.prevAmount)}) + เดือนนี้ (${formatBaht(rollover.currentAmount)}) • ครบกำหนดวันที่ ${rollover.dueDay || 28}
-          <span class="block t-danger font-bold mt-0.5">⚠️ AIS Fibre ทบยอดได้สูงสุด 2 เดือน ควรเคลียร์รอบนี้เพื่อป้องกันการระงับสัญญาณ</span>
+          <span class="block t-danger font-bold mt-0.5">⚠️ AIS Fibre ทบยอดได้สูงสุด 2 เดือน ควรเคลียร์รอบนี้ (เมื่อจ่ายที่แท็บ 🏦 บัญชีจริง แจ้งเตือนนี้จะหายไป)</span>
         </div>
-      </div>`
-    : `
+      </div>`;
+  } else {
+    rolloverBannerHtml = `
       <div class="glass-card p-3 flex items-center justify-between gap-2">
         <div class="min-w-0">
           <div class="text-xs font-bold t-main">🌐 ค่าเน็ต AIS Fibre (ทบยอดได้สูงสุด 2 เดือน)</div>
-          <div class="text-[10px] t-muted">แตะเพื่อรวมยอดค้างเดือนก่อน (เช่น พ.ย.) เข้ากับบิลเดือนนี้</div>
+          <div class="text-[10px] t-muted">แตะเพื่อรวมยอดค้างเดือนก่อนเข้ากับบิลเดือนนี้</div>
         </div>
         <button id="openInternetRolloverBtn" type="button" class="btn-accent px-3 py-1.5 rounded-xl text-[11px] font-bold flex-shrink-0">⚙️ ตั้งค่าทบยอด</button>
       </div>`;
+  }
 
   const sorted = [...summary.memberStatus].sort((a, b) => (a.member.id === state.currentUserId ? -1 : b.member.id === state.currentUserId ? 1 : 0));
 
@@ -870,6 +967,8 @@ function renderBillsTab() {
   }).join("");
 
   listBox.querySelector("#openInternetRolloverBtn")?.addEventListener("click", openInternetRolloverSheet);
+  listBox.querySelector("#goBankFromBillsBtn")?.addEventListener("click", () => switchTab("bank"));
+  listBox.querySelector("[data-view-vendor-slip]")?.addEventListener("click", (e) => openSlipViewer(e.currentTarget.getAttribute("data-view-vendor-slip"), "สลิปจ่ายค่าเน็ต AIS Fibre"));
   listBox.querySelectorAll("[data-info-bill-label]").forEach((btn) => {
     btn.addEventListener("click", () => {
       playMicroSound("tap");
@@ -884,7 +983,7 @@ function renderBillsTab() {
   });
 }
 
-// --- TAB 3: FUND (DEPOSIT-DRIVEN + WITHDRAWAL + FULL HISTORY WITH FUEL SLIPS) ---
+// --- TAB 3: FUND ---
 function renderFundTab() {
   if (!state.monthData) return;
   const df = computeDepositDrivenFund(state.monthData);
@@ -907,7 +1006,6 @@ function renderFundTab() {
     document.getElementById(`fundView-${s}`).classList.toggle("hidden", s !== state.fundTab);
   });
 
-  // 1) Weekly View
   const wk = state.activeFundWeek;
   const rate = df.rate;
   const wkBox = document.getElementById("fundView-weekly");
@@ -977,7 +1075,6 @@ function renderFundTab() {
     btn.addEventListener("click", () => openSlipViewer(btn.getAttribute("data-view-slip"), btn.getAttribute("data-slip-title")));
   });
 
-  // 2) Settlement View
   const stBox = document.getElementById("fundView-settle");
   stBox.innerHTML = `
     <div class="hero-card p-4 space-y-2.5">
@@ -1012,94 +1109,41 @@ function renderFundTab() {
     });
   });
 
-  // 3) Unified History & Chart View
   const bills = calculateBillsSummary(state.monthData);
   const totalOverview = bills.totalBills + df.totalCollected + df.totalWithdrawals + settle.totalAdvances;
   document.getElementById("fundDonutTotal").textContent = formatBaht(totalOverview);
 
   const historyItems = [];
-
   cleanList(state.monthData.fundDeposits).forEach((d) => {
     const m = getMemberById(d.memberId);
-    historyItems.push({
-      id: d.id, type: "deposit", icon: "📥",
-      title: `${m.name} • ${d.note || "โอนเข้ากองกลาง"}`,
-      sub: `${m.emoji} โอนเข้าบัญชี • ${d.date || "-"}`,
-      amountText: `+${formatBaht(d.amount)}`,
-      amountCls: "t-success",
-      slipUrl: d.slipUrl || d.url || ""
-    });
+    historyItems.push({ id: d.id, type: "deposit", icon: "📥", title: `${m.name} • ${d.note || "โอนเข้ากองกลาง"}`, sub: `${m.emoji} โอนเข้าบัญชี • ${d.date || "-"}`, amountText: `+${formatBaht(d.amount)}`, amountCls: "t-success", slipUrl: d.slipUrl || d.url || "" });
   });
-
   cleanList(state.monthData.fundWithdrawals).forEach((w) => {
     const m = getMemberById(w.memberId);
-    const itemsDesc = Array.isArray(w.items) && w.items.length > 0
-      ? w.items.map((it) => `${it.name} (${formatBaht(it.amount)})`).join(", ")
-      : (w.summaryText || "เบิกกองกลาง");
-    const personalNote = Number(w.personalAmount) > 0
-      ? ` • สลิป ${formatBaht(w.slipTotal)} หักส่วนตัว ${formatBaht(w.personalAmount)}`
-      : "";
-    historyItems.push({
-      id: w.id, type: "withdrawal", icon: "💸",
-      title: `เบิกกองกลาง • ${itemsDesc}`,
-      sub: `${m.emoji} ${m.name} เบิก • ${w.date || "-"}${personalNote}`,
-      amountText: `-${formatBaht(w.amount)}`,
-      amountCls: "t-danger",
-      slipUrl: w.slipUrl || w.url || ""
-    });
+    const itemsDesc = Array.isArray(w.items) && w.items.length > 0 ? w.items.map((it) => `${it.name} (${formatBaht(it.amount)})`).join(", ") : (w.summaryText || "เบิกกองกลาง");
+    const personalNote = Number(w.personalAmount) > 0 ? ` • สลิป ${formatBaht(w.slipTotal)} หักส่วนตัว ${formatBaht(w.personalAmount)}` : "";
+    historyItems.push({ id: w.id, type: "withdrawal", icon: "💸", title: `เบิกกองกลาง • ${itemsDesc}`, sub: `${m.emoji} ${m.name} เบิก • ${w.date || "-"}${personalNote}`, amountText: `-${formatBaht(w.amount)}`, amountCls: "t-danger", slipUrl: w.slipUrl || w.url || "" });
   });
-
   const allBillSlips = cleanList(state.monthData.billTransactions?.length ? state.monthData.billTransactions : state.monthData.billSlips);
   allBillSlips.forEach((bt) => {
     const m = getMemberById(bt.memberId);
-    historyItems.push({
-      id: bt.id, type: "bill", icon: "🏠",
-      title: `${m.name} • ${bt.label || "จ่ายบิลค่าบ้าน"}`,
-      sub: `${m.emoji} บิลบ้าน • ${bt.date || "-"}`,
-      amountText: `+${formatBaht(bt.amount)}`,
-      amountCls: "t-accent",
-      slipUrl: bt.slipUrl || bt.url || ""
-    });
+    historyItems.push({ id: bt.id, type: "bill", icon: "🏠", title: `${m.name} • ${bt.label || "จ่ายบิลค่าบ้าน"}`, sub: `${m.emoji} บิลบ้าน • ${bt.date || "-"}`, amountText: `+${formatBaht(bt.amount)}`, amountCls: "t-accent", slipUrl: bt.slipUrl || bt.url || "" });
   });
-
   Object.entries(state.monthData.fuelRounds || {}).forEach(([wkStr, r]) => {
     Object.entries(r?.paidMembers || {}).forEach(([mid, p]) => {
       if (!p?.paid) return;
       const m = getMemberById(mid);
-      historyItems.push({
-        id: `${wkStr}::${mid}`, type: "fuel", icon: "⛽",
-        title: `${m.name} • ค่าน้ำมัน สัปดาห์ที่ ${wkStr}`,
-        sub: `${m.emoji} ค่าน้ำมัน • ${p.date || "-"}`,
-        amountText: `+${formatBaht(p.amount)}`,
-        amountCls: "t-warning",
-        slipUrl: p.slipUrl || ""
-      });
+      historyItems.push({ id: `${wkStr}::${mid}`, type: "fuel", icon: "⛽", title: `${m.name} • ค่าน้ำมัน สัปดาห์ที่ ${wkStr}`, sub: `${m.emoji} ค่าน้ำมัน • ${p.date || "-"}`, amountText: `+${formatBaht(p.amount)}`, amountCls: "t-warning", slipUrl: p.slipUrl || "" });
     });
   });
-
   cleanList(state.monthData.advances).forEach((a) => {
     const m = getMemberById(a.payerId);
-    historyItems.push({
-      id: a.id, type: "advance", icon: "🛒",
-      title: `${a.title || "ค่าใช้จ่าย"}`,
-      sub: `${m.emoji} ${m.name} สำรองจ่าย • ${a.date || "-"}`,
-      amountText: `-${formatBaht(a.amount)}`,
-      amountCls: "t-danger",
-      slipUrl: a.slipUrl || a.url || ""
-    });
+    historyItems.push({ id: a.id, type: "advance", icon: "🛒", title: `${a.title || "ค่าใช้จ่าย"}`, sub: `${m.emoji} ${m.name} สำรองจ่าย • ${a.date || "-"}`, amountText: `-${formatBaht(a.amount)}`, amountCls: "t-danger", slipUrl: a.slipUrl || a.url || "" });
   });
-
   cleanList(state.monthData.settlements).forEach((s) => {
     const fromM = getMemberById(s.fromId);
     const toM = getMemberById(s.toId);
-    historyItems.push({
-      id: s.id, type: "settlement", icon: "⚖️",
-      title: s.note || `${s.fromLabel || fromM.name} ➔ ${s.toLabel || toM.name}`,
-      sub: `โอนเคลียร์ยอด • ${s.date || "-"}`,
-      amountText: formatBaht(s.amount),
-      amountCls: "t-warning",
-      slipUrl: s.slipUrl || s.url || ""
-    });
+    historyItems.push({ id: s.id, type: "settlement", icon: "⚖️", title: s.note || `${s.fromLabel || fromM.name} ➔ ${s.toLabel || toM.name}`, sub: `โอนเคลียร์ยอด • ${s.date || "-"}`, amountText: formatBaht(s.amount), amountCls: "t-warning", slipUrl: s.slipUrl || s.url || "" });
   });
 
   const histEl = document.getElementById("fundHistoryList");
@@ -1118,12 +1162,8 @@ function renderFundTab() {
           </div>
         </div>`).join("");
 
-  histEl.querySelectorAll("[data-hist-slip]").forEach((btn) => {
-    btn.addEventListener("click", () => openSlipViewer(btn.getAttribute("data-hist-slip"), btn.getAttribute("data-hist-title"), btn.getAttribute("data-hist-meta")));
-  });
-  histEl.querySelectorAll("[data-del-tx-id]").forEach((btn) => {
-    btn.addEventListener("click", () => deleteTransaction(btn.getAttribute("data-del-tx-type"), btn.getAttribute("data-del-tx-id")));
-  });
+  histEl.querySelectorAll("[data-hist-slip]").forEach((btn) => btn.addEventListener("click", () => openSlipViewer(btn.getAttribute("data-hist-slip"), btn.getAttribute("data-hist-title"), btn.getAttribute("data-hist-meta"))));
+  histEl.querySelectorAll("[data-del-tx-id]").forEach((btn) => btn.addEventListener("click", () => deleteTransaction(btn.getAttribute("data-del-tx-type"), btn.getAttribute("data-del-tx-id"))));
 
   if (state.currentTab === "fund" && state.fundTab === "history") {
     renderFundDonut(bills.totalBills, df.totalCollected, df.totalWithdrawals + settle.totalAdvances);
@@ -1152,7 +1192,7 @@ function renderFundDonut(billsAmt, fundAmt, spendAmt) {
   });
 }
 
-// --- TAB 4: WEEKLY FUEL TANK (100% MATCHING DEMO) ---
+// --- TAB 4: WEEKLY FUEL TANK ---
 function renderFuelTab() {
   const fl = getFuelRoundInfo(state.monthData, state.activeFuelWeek);
   const prefs = getUserPrefs();
@@ -1176,12 +1216,7 @@ function renderFuelTab() {
   else if (fillPct > 0) statusLabel = `กำลังเติม (${fillPct}%)`;
 
   const badgeEl = document.getElementById("fuelPerPersonBadge");
-  if (badgeEl) {
-    badgeEl.textContent = `${formatBaht(fl.perPerson)} / คน`;
-    if (badgeEl.previousElementSibling) {
-      badgeEl.previousElementSibling.textContent = "👥 แตะชื่อสมาชิกเพื่อโอน / แนบสลิป";
-    }
-  }
+  if (badgeEl) badgeEl.textContent = `${formatBaht(fl.perPerson)} / คน`;
 
   const mainCard = document.getElementById("fuelMainCard");
   mainCard.innerHTML = `
@@ -1192,21 +1227,16 @@ function renderFuelTab() {
         return `<button type="button" data-fuel-week="${w}" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold transition ${active ? "btn-accent" : "apple-sub t-muted"}">สัปดาห์ ${w}${wInfo.completed ? " ✓" : ""}</button>`;
       }).join("")}
     </div>
-
     <div class="flex items-start justify-between gap-2">
       <div class="min-w-0">
         <div class="text-xs font-bold t-accent">⛽ ค่าน้ำมัน สัปดาห์ที่ ${fl.weekNum}</div>
         <div class="text-[11px] t-muted mt-0.5 truncate">${fl.note}</div>
       </div>
       <div class="flex items-center gap-2 flex-shrink-0">
-        <div class="text-right">
-          <div class="text-xl font-black t-main">${formatBaht(fl.totalAmount)}</div>
-          <div class="text-[10px] t-muted">หาร ${MEMBERS.length} คน</div>
-        </div>
+        <div class="text-right"><div class="text-xl font-black t-main">${formatBaht(fl.totalAmount)}</div><div class="text-[10px] t-muted">หาร ${MEMBERS.length} คน</div></div>
         <button id="editFuelBtn" type="button" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-accent">✏️ ตั้งค่า</button>
       </div>
     </div>
-
     <div class="apple-sub rounded-2xl p-4 flex items-center gap-4">
       <div class="flex items-center gap-2 flex-shrink-0">
         <div class="flex flex-col justify-between h-[126px] text-[10px] font-extrabold t-muted py-1.5 select-none">
@@ -1231,7 +1261,6 @@ function renderFuelTab() {
           </div>
         </div>
       </div>
-
       <div class="flex-1 min-w-0 space-y-2">
         <div class="text-xs font-extrabold ${isFull ? "t-success" : "t-accent"}">${statusLabel}</div>
         <div class="space-y-1 text-[11px]">
@@ -1243,7 +1272,6 @@ function renderFuelTab() {
         </div>
       </div>
     </div>
-
     ${fl.completed
       ? `<div class="grid grid-cols-2 gap-2">
            <button id="reopenFuelBtn" type="button" class="apple-sub py-2.5 rounded-2xl text-xs font-bold t-muted">🔄 เปิดรอบนี้ใหม่</button>
@@ -1252,51 +1280,28 @@ function renderFuelTab() {
       : `<button id="confirmFuelBtn" type="button" class="w-full py-3 rounded-2xl text-xs font-bold active:scale-95 transition text-white shadow-lg" style="background: linear-gradient(135deg, #059669, #34d399);">✨ ยืนยันเติมน้ำมันเสร็จสิ้น (ปิดรอบ)</button>`}
   `;
 
-  mainCard.querySelectorAll("[data-fuel-week]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      playMicroSound("tap");
-      state.activeFuelWeek = Number(btn.getAttribute("data-fuel-week"));
-      renderAllViews();
-    });
-  });
-
+  mainCard.querySelectorAll("[data-fuel-week]").forEach((btn) => btn.addEventListener("click", () => { playMicroSound("tap"); state.activeFuelWeek = Number(btn.getAttribute("data-fuel-week")); renderAllViews(); }));
   mainCard.querySelector("#editFuelBtn")?.addEventListener("click", () => openEditFuelRoundSheet(fl.weekNum));
-
   mainCard.querySelector("#confirmFuelBtn")?.addEventListener("click", async () => {
     if (!state.monthData) return;
     const fuelRounds = structuredClone(state.monthData.fuelRounds || {});
-    fuelRounds[String(fl.weekNum)] = {
-      weekNum: fl.weekNum,
-      totalAmount: fl.totalAmount,
-      note: fl.note,
-      completed: true,
-      paidMembers: fl.paidMembers
-    };
+    fuelRounds[String(fl.weekNum)] = { weekNum: fl.weekNum, totalAmount: fl.totalAmount, note: fl.note, completed: true, paidMembers: fl.paidMembers };
     const stats = { ...(state.globalData?.stats || {}) };
     const uStat = getMemberStats(state.currentUserId);
     uStat.fuelPaid = (uStat.fuelPaid || 0) + 1;
     stats[state.currentUserId] = uStat;
-
     playMicroSound("success"); spawnCelebration("aurora", 36);
     showIsland(`เติมน้ำมัน สัปดาห์ที่ ${fl.weekNum} เสร็จสิ้นแล้ว!`, "⛽");
     await Promise.all([updateMonthField(state.monthKey, { fuelRounds }), updateGlobalField({ stats })]);
   });
-
   mainCard.querySelector("#reopenFuelBtn")?.addEventListener("click", async () => {
     const fuelRounds = structuredClone(state.monthData?.fuelRounds || {});
     fuelRounds[String(fl.weekNum)] = { ...fl, completed: false };
-    playMicroSound("tap");
-    showIsland(`เปิดรอบค่าน้ำมัน สัปดาห์ที่ ${fl.weekNum} ใหม่แล้ว`, "🔄");
+    playMicroSound("tap"); showIsland(`เปิดรอบค่าน้ำมัน สัปดาห์ที่ ${fl.weekNum} ใหม่แล้ว`, "🔄");
     await updateMonthField(state.monthKey, { fuelRounds });
   });
-
   mainCard.querySelector("#nextFuelWeekBtn")?.addEventListener("click", () => {
-    if (fl.weekNum < 4) {
-      playMicroSound("tap");
-      state.activeFuelWeek = fl.weekNum + 1;
-      renderAllViews();
-      showIsland(`สลับไปยังค่าน้ำมัน สัปดาห์ที่ ${state.activeFuelWeek}`, "⛽");
-    }
+    if (fl.weekNum < 4) { playMicroSound("tap"); state.activeFuelWeek = fl.weekNum + 1; renderAllViews(); showIsland(`สลับไปยังค่าน้ำมัน สัปดาห์ที่ ${state.activeFuelWeek}`, "⛽"); }
   });
 
   const grid = document.getElementById("fuelMembersGrid");
@@ -1307,7 +1312,6 @@ function renderFuelTab() {
     const mPrefs = getUserPrefs(m.id);
     const fObj = AVATAR_FRAMES.find((x) => x.id === mPrefs.avatarFrame) || AVATAR_FRAMES[0];
     const safeFrame = isCosmeticUnlocked(fObj.reqAch, m.id) ? fObj.id : "none";
-
     return `
       <button type="button" data-fuel-pay-member="${m.id}" class="glass-card p-3.5 text-center space-y-2 active:scale-95 transition ${isMe ? "my-card-highlight" : ""}">
         <div class="flex justify-center">${avatarHTML(m.emoji, safeFrame, "w-10 h-10 text-lg")}</div>
@@ -1320,8 +1324,234 @@ function renderFuelTab() {
       </button>`;
   }).join("");
 
-  grid.querySelectorAll("[data-fuel-pay-member]").forEach((btn) => {
-    btn.addEventListener("click", () => openFuelPaySheet(btn.getAttribute("data-fuel-pay-member"), fl.weekNum));
+  grid.querySelectorAll("[data-fuel-pay-member]").forEach((btn) => btn.addEventListener("click", () => openFuelPaySheet(btn.getAttribute("data-fuel-pay-member"), fl.weekNum)));
+}
+
+// --- TAB 4.5: บัญชีจริง (KRUNGTHAI NEXT STYLE) ---
+function renderBankTab() {
+  const view = document.getElementById("view-bank");
+  if (!view || !state.monthData) return;
+
+  const bank = computeRealBankSummary(state.monthData);
+  const info = state.globalData?.bankInfo || { landlordName: "นางอุษณีย์ คูสกุลรัตน์", landlordBank: "กรุงศรี", landlordAccount: "1710006477", aisFibreId: "8807187389" };
+  const mask = (v) => (state.hideBankBalance ? "฿ ••••••" : formatBaht(v));
+
+  const recVal = parseFloat(state.reconcileInput);
+  let reconcileHtml = "";
+  if (Number.isFinite(recVal)) {
+    const diff = Math.round((recVal - bank.expectedBankBalance) * 100) / 100;
+    if (Math.abs(diff) < 0.01) {
+      reconcileHtml = `<div class="text-xs font-extrabold t-success mt-2">✅ ยอดตรงเป๊ะ! เงินใน Krungthai NEXT ตรงกับระบบทุกบาท</div>`;
+    } else if (diff > 0) {
+      reconcileHtml = `<div class="text-xs font-bold t-accent mt-2">➕ เงินในบัญชีเกินอยู่ +${formatBaht(diff)} (อาจเป็นเงินส่วนตัวหมอ หรือมีเพื่อนโอนมาแล้วยังไม่ได้ลงบันทึก)</div>`;
+    } else {
+      reconcileHtml = `<div class="text-xs font-bold t-danger mt-2">⚠️ เงินในบัญชีขาดอยู่ -${formatBaht(Math.abs(diff))} (อาจจ่ายค่าของ/บิลไปแล้วแต่ลืมกดบันทึกออก)</div>`;
+    }
+  }
+
+  view.innerHTML = `
+    <!-- KRUNGTHAI NEXT INSPIRED HERO CARD -->
+    <div class="rounded-[26px] p-5 text-white shadow-xl space-y-4 relative overflow-hidden" style="background: linear-gradient(135deg, #009fe3 0%, #0066b3 55%, #003c71 100%); border: 1px solid rgba(255,255,255,0.28);">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center text-base font-black">🏦</span>
+          <div>
+            <div class="text-[11px] font-bold text-sky-100">Krungthai NEXT • บัญชีพักเงินบ้าน</div>
+            <div class="text-[10px] text-sky-200">พร้อมเพย์ ${HOUSE_PROMPTPAY_ID}</div>
+          </div>
+        </div>
+        <button id="toggleHideBankBtn" type="button" class="px-2.5 py-1 rounded-full bg-white/15 text-xs font-bold active:scale-90 transition">${state.hideBankBalance ? "🙈 ซ่อนอยู่" : "👁️ แสดงยอด"}</button>
+      </div>
+
+      <div>
+        <div class="text-[11px] text-sky-100">ยอดเงินบ้านที่ควรมีในบัญชีตอนนี้</div>
+        <div class="text-3xl font-black tracking-tight mt-0.5">${mask(bank.expectedBankBalance)}</div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 pt-1">
+        <div class="rounded-2xl bg-black/20 p-2.5 text-center">
+          <div class="text-[9px] text-sky-200">🏠 พักรอจ่ายบิล</div>
+          <div class="text-xs font-extrabold mt-0.5">${mask(bank.billsHolding)}</div>
+        </div>
+        <div class="rounded-2xl bg-black/20 p-2.5 text-center">
+          <div class="text-[9px] text-sky-200">💎 กองกลางเหลือ</div>
+          <div class="text-xs font-extrabold mt-0.5">${mask(bank.fundHolding)}</div>
+        </div>
+        <div class="rounded-2xl bg-black/20 p-2.5 text-center">
+          <div class="text-[9px] text-sky-200">⛽ น้ำมันรอจ่าย</div>
+          <div class="text-xs font-extrabold mt-0.5">${mask(bank.fuelHolding)}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BANK RECONCILIATION BOX -->
+    <div class="glass-card p-4 space-y-2">
+      <div class="text-xs font-bold t-main">🔍 กระทบยอดกับแอป Krungthai NEXT จริง</div>
+      <div class="flex gap-2">
+        <input id="reconcileBankInput" type="number" step="0.01" value="${state.reconcileInput}" placeholder="กรอกยอดเงินจริงในแอปกรุงไทย (บาท)" class="flex-1 apple-sub rounded-xl px-3 py-2 text-xs font-bold t-main outline-none" />
+        <button id="clearReconcileBtn" type="button" class="apple-sub px-3 py-2 rounded-xl text-xs font-bold t-muted">ล้าง</button>
+      </div>
+      ${reconcileHtml}
+    </div>
+
+    <!-- LANDLORD & AIS FIBRE SAVED INFO -->
+    <div class="glass-card p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-extrabold t-main">📋 ข้อมูลบัญชีเจ้าของบ้าน &amp; รหัส AIS Fibre</span>
+        <button id="editBankInfoBtn" type="button" class="apple-sub px-2.5 py-1 rounded-xl text-[10px] font-bold t-accent">✏️ แก้ไข</button>
+      </div>
+      <div class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-[10px] t-muted">🏠 ${info.landlordName} (${info.landlordBank})</div>
+          <div class="text-sm font-black t-main tracking-wide">${info.landlordAccount || "ยังไม่ได้ระบุเลขบัญชี"}</div>
+        </div>
+        ${info.landlordAccount ? `<button type="button" data-copy-val="${info.landlordAccount}" data-copy-lbl="เลขบัญชีเจ้าของบ้าน" class="btn-accent px-3 py-1.5 rounded-xl text-[11px] font-bold flex-shrink-0">📋 คัดลอก</button>` : ""}
+      </div>
+      <div class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-[10px] t-muted">🌐 รหัสสมาชิก AIS Fibre</div>
+          <div class="text-sm font-black t-accent tracking-wide">${info.aisFibreId || "ยังไม่ได้ระบุรหัส"}</div>
+        </div>
+        ${info.aisFibreId ? `<button type="button" data-copy-val="${info.aisFibreId}" data-copy-lbl="รหัส AIS Fibre" class="btn-accent px-3 py-1.5 rounded-xl text-[11px] font-bold flex-shrink-0">📋 คัดลอก</button>` : ""}
+      </div>
+    </div>
+
+    <!-- VENDOR PAYOUTS (จ่ายบิลออกให้เจ้าของบ้าน & AIS) -->
+    <div class="space-y-2.5">
+      <div class="px-1 flex items-center justify-between">
+        <span class="text-xs font-bold t-muted">📤 สถานะจ่ายบิลออก (${formatMonthLabel(state.monthKey)})</span>
+        <span class="text-[10px] t-accent font-bold">เก็บจากเพื่อนแล้ว ${formatBaht(bank.billsCollectedFromMembers)}</span>
+      </div>
+      ${BILL_CATEGORIES.map((cat) => {
+        const totalCat = bank.billsSummary.perCategory[cat.key].total;
+        const p = bank.payouts[cat.key] || { paid: false, amount: 0, date: "", time: "", slipUrl: "" };
+        const paidCount = bank.billsSummary.memberStatus.filter((m) => Boolean(m.categories[cat.key])).length;
+        return `
+          <div class="glass-card p-3.5 flex items-center justify-between gap-2.5" style="border-color: ${p.paid ? "var(--success)" : "var(--card-border)"};">
+            <div class="min-w-0 space-y-0.5">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background:${BILL_COLORS[cat.key]};"></span>
+                <span class="text-sm font-extrabold t-main">${cat.label}</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full apple-sub t-muted">${paidCount}/${MEMBERS.length} คน</span>
+              </div>
+              <div class="text-xs font-bold ${p.paid ? "t-success" : "t-warning"}">
+                ${p.paid ? `✅ จ่ายออกแล้ว ${formatBaht(p.amount || totalCat)}` : `⏳ รอจ่ายออก ${formatBaht(totalCat)}`}
+              </div>
+              ${p.paid ? `<div class="text-[10px] t-muted">⏰ ${p.date || "-"} ${p.time || ""}</div>` : ""}
+            </div>
+            <div class="flex items-center gap-1.5 flex-shrink-0">
+              ${p.slipUrl ? `<button type="button" data-bank-slip="${p.slipUrl}" data-bank-slip-title="สลิปจ่าย${cat.label}" class="apple-sub px-2.5 py-2 rounded-xl text-[11px] font-bold t-accent">🖼️ สลิป</button>` : ""}
+              <button type="button" data-pay-vendor="${cat.key}" class="${p.paid ? "apple-sub t-muted" : "btn-accent"} px-3 py-2 rounded-xl text-xs font-bold active:scale-95 transition">
+                ${p.paid ? "แก้ไข" : "แนบบิลจ่าย"}
+              </button>
+            </div>
+          </div>`;
+      }).join("")}
+    </div>
+  `;
+
+  view.querySelector("#toggleHideBankBtn")?.addEventListener("click", () => {
+    playMicroSound("tap"); state.hideBankBalance = !state.hideBankBalance; renderBankTab(); syncCardEffects();
+  });
+  view.querySelector("#reconcileBankInput")?.addEventListener("input", (e) => {
+    state.reconcileInput = e.target.value; renderBankTab();
+    const inp = document.getElementById("reconcileBankInput");
+    if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+  });
+  view.querySelector("#clearReconcileBtn")?.addEventListener("click", () => { state.reconcileInput = ""; renderBankTab(); });
+  view.querySelector("#editBankInfoBtn")?.addEventListener("click", openEditBankInfoSheet);
+  view.querySelectorAll("[data-copy-val]").forEach((b) => b.addEventListener("click", () => copyText(b.getAttribute("data-copy-val"), b.getAttribute("data-copy-lbl"))));
+  view.querySelectorAll("[data-bank-slip]").forEach((b) => b.addEventListener("click", () => openSlipViewer(b.getAttribute("data-bank-slip"), b.getAttribute("data-bank-slip-title"))));
+  view.querySelectorAll("[data-pay-vendor]").forEach((b) => b.addEventListener("click", () => openVendorPayoutSheet(b.getAttribute("data-pay-vendor"))));
+}
+
+function openEditBankInfoSheet() {
+  playMicroSound("tap");
+  const info = state.globalData?.bankInfo || { landlordName: "", landlordBank: "", landlordAccount: "", aisFibreId: "" };
+  openSheet(
+    "✏️ แก้ไขข้อมูลเจ้าของบ้าน & AIS Fibre",
+    `<div class="space-y-3">
+      <div><label class="text-[11px] t-muted">ชื่อเจ้าของบ้าน</label><input id="biLandlordName" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" value="${info.landlordName || ""}" /></div>
+      <div><label class="text-[11px] t-muted">ธนาคาร</label><input id="biLandlordBank" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" value="${info.landlordBank || ""}" /></div>
+      <div><label class="text-[11px] t-muted">เลขบัญชีธนาคารเจ้าของบ้าน</label><input id="biLandlordAcc" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-main outline-none mt-1" value="${info.landlordAccount || ""}" /></div>
+      <div><label class="text-[11px] t-muted">รหัสสมาชิก AIS Fibre</label><input id="biAisId" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-accent outline-none mt-1" value="${info.aisFibreId || ""}" /></div>
+      <button id="saveBankInfoBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold">💾 บันทึกข้อมูลบัญชี</button>
+    </div>`
+  );
+  document.getElementById("saveBankInfoBtn")?.addEventListener("click", async () => {
+    const bankInfo = {
+      landlordName: document.getElementById("biLandlordName").value.trim(),
+      landlordBank: document.getElementById("biLandlordBank").value.trim(),
+      landlordAccount: document.getElementById("biLandlordAcc").value.trim(),
+      aisFibreId: document.getElementById("biAisId").value.trim()
+    };
+    playMicroSound("success"); closeSheet(); showIsland("บันทึกข้อมูลบัญชีเรียบร้อย", "🏦");
+    await updateGlobalField({ bankInfo });
+  });
+}
+
+function openVendorPayoutSheet(catKey) {
+  playMicroSound("tap");
+  const cat = BILL_CATEGORIES.find((c) => c.key === catKey) || BILL_CATEGORIES[0];
+  const billsSummary = calculateBillsSummary(state.monthData);
+  const curPayout = state.monthData?.vendorPayouts?.[catKey] || { paid: false, amount: 0, date: "", time: "", slipUrl: "" };
+  const defaultAmt = curPayout.amount || billsSummary.perCategory[catKey]?.total || 0;
+  let uploadedSlipUrl = curPayout.slipUrl || "";
+
+  openSheet(
+    `📤 บันทึกจ่าย${cat.label}ออก`,
+    `<div class="space-y-3">
+      <div><label class="text-[11px] t-muted">ยอดที่โอนจ่ายออกจริง (บาท)</label><input id="vpAmtInput" type="number" step="0.01" value="${defaultAmt}" class="w-full apple-sub rounded-xl px-3 py-2 text-base font-black t-accent outline-none mt-1" /></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="text-[11px] t-muted">วันที่โอน</label><input id="vpDateInput" type="text" value="${curPayout.date || getThaiTodayStr()}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" /></div>
+        <div><label class="text-[11px] t-muted">เวลาที่โอน</label><input id="vpTimeInput" type="text" value="${curPayout.time || getCurrentTimeStr()}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" /></div>
+      </div>
+      <div class="space-y-1.5">
+        <label class="text-[11px] t-muted">📎 แนบสลิปการโอนจ่ายให้เจ้าของบ้าน / AIS</label>
+        <input id="vpSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
+        <img id="vpSlipPreview" src="${uploadedSlipUrl}" alt="สลิป" class="${uploadedSlipUrl ? "" : "hidden"} max-h-40 rounded-2xl mx-auto border" style="border-color:var(--card-border);" />
+      </div>
+      <button id="vpSaveBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันจ่าย${cat.label}เรียบร้อยแล้ว</button>
+      ${curPayout.paid ? `<button id="vpCancelPaidBtn" type="button" class="w-full py-2.5 rounded-2xl text-xs font-bold apple-sub t-danger">↩️ ยกเลิกสถานะจ่ายแล้ว</button>` : ""}
+    </div>`
+  );
+
+  const body = document.getElementById("sheetBody");
+  body.querySelector("#vpSlipInput").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const compressed = await compressSlipImage(file);
+    const imgEl = body.querySelector("#vpSlipPreview");
+    imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
+    try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
+  });
+
+  body.querySelector("#vpSaveBtn").addEventListener("click", async () => {
+    const amount = parseFloat(body.querySelector("#vpAmtInput").value) || 0;
+    const vendorPayouts = structuredClone(state.monthData?.vendorPayouts || {});
+    vendorPayouts[catKey] = {
+      paid: true,
+      amount,
+      date: body.querySelector("#vpDateInput").value.trim() || getThaiTodayStr(),
+      time: body.querySelector("#vpTimeInput").value.trim() || getCurrentTimeStr(),
+      slipUrl: uploadedSlipUrl
+    };
+    const patch = { vendorPayouts };
+    // ถ้าจ่ายค่าเน็ต AIS Fibre แล้ว ปิดแจ้งเตือนทบ 2 เดือนอัตโนมัติ
+    if (catKey === "internet" && state.monthData?.internetRollover?.enabled) {
+      patch.internetRollover = { ...state.monthData.internetRollover, enabled: false };
+    }
+    playMicroSound("success"); spawnCelebration("confetti", 30); closeSheet();
+    showIsland(`บันทึกจ่าย${cat.label} (${formatBaht(amount)}) เรียบร้อย!`, "🏦");
+    await updateMonthField(state.monthKey, patch);
+  });
+
+  body.querySelector("#vpCancelPaidBtn")?.addEventListener("click", async () => {
+    const vendorPayouts = structuredClone(state.monthData?.vendorPayouts || {});
+    vendorPayouts[catKey] = { paid: false, amount: 0, date: "", time: "", slipUrl: "" };
+    playMicroSound("alert"); closeSheet();
+    showIsland(`ยกเลิกสถานะจ่าย${cat.label}แล้ว`, "↩️");
+    await updateMonthField(state.monthKey, { vendorPayouts });
   });
 }
 
@@ -1333,52 +1563,29 @@ function renderMoreTab() {
 }
 
 // ==========================================================================
-// 9. FUEL SHEETS (ตั้งค่ารอบรายสัปดาห์ & แนบสลิปโอนค่าน้ำมัน)
+// 9. FUEL, WITHDRAWAL, ROLLOVER, BILL & COSMETIC SHEETS
 // ==========================================================================
 function openEditFuelRoundSheet(weekNum) {
   playMicroSound("tap");
   const fl = getFuelRoundInfo(state.monthData, weekNum);
   openSheet(
     `⛽ ตั้งค่าค่าน้ำมัน สัปดาห์ที่ ${weekNum}`,
-    `
-    <div class="space-y-3">
-      <div>
-        <label class="text-[11px] font-bold t-muted">ยอดรวมค่าน้ำมันรอบนี้ (บาท)</label>
-        <input id="efTotalInput" type="number" step="0.01" value="${fl.totalAmount}" placeholder="เช่น 1000" class="w-full apple-sub rounded-xl px-3 py-2.5 text-base font-black t-accent outline-none mt-1" />
-      </div>
-      <div>
-        <label class="text-[11px] font-bold t-muted">รายละเอียด / ปั๊มที่เติม</label>
-        <input id="efNoteInput" type="text" value="${fl.note}" placeholder="เช่น เติม E20 เต็มถัง • ปั๊ม ปตท." class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none mt-1" />
-      </div>
-      <div class="apple-sub rounded-xl p-3 flex justify-between text-xs">
-        <span class="t-muted">หาร ${MEMBERS.length} คน ตกคนละ:</span>
-        <strong id="efPerPersonPreview" class="t-accent">${formatBaht(fl.perPerson)}</strong>
-      </div>
+    `<div class="space-y-3">
+      <div><label class="text-[11px] font-bold t-muted">ยอดรวมค่าน้ำมันรอบนี้ (บาท)</label><input id="efTotalInput" type="number" step="0.01" value="${fl.totalAmount}" placeholder="เช่น 1000" class="w-full apple-sub rounded-xl px-3 py-2.5 text-base font-black t-accent outline-none mt-1" /></div>
+      <div><label class="text-[11px] font-bold t-muted">รายละเอียด / ปั๊มที่เติม</label><input id="efNoteInput" type="text" value="${fl.note}" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none mt-1" /></div>
+      <div class="apple-sub rounded-xl p-3 flex justify-between text-xs"><span class="t-muted">หาร ${MEMBERS.length} คน ตกคนละ:</span><strong id="efPerPersonPreview" class="t-accent">${formatBaht(fl.perPerson)}</strong></div>
       <button id="efSaveBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold">💾 บันทึกค่าน้ำมัน สัปดาห์ที่ ${weekNum}</button>
-    </div>
-  `
+    </div>`
   );
-
   const body = document.getElementById("sheetBody");
   const totalEl = body.querySelector("#efTotalInput");
-  totalEl.addEventListener("input", () => {
-    const val = parseFloat(totalEl.value) || 0;
-    body.querySelector("#efPerPersonPreview").textContent = formatBaht(val / MEMBERS.length);
-  });
-
+  totalEl.addEventListener("input", () => { body.querySelector("#efPerPersonPreview").textContent = formatBaht((parseFloat(totalEl.value) || 0) / MEMBERS.length); });
   body.querySelector("#efSaveBtn").addEventListener("click", async () => {
     const totalAmount = Math.max(0, parseFloat(totalEl.value) || 0);
     const note = body.querySelector("#efNoteInput").value.trim() || "เติมน้ำมันประจำสัปดาห์";
     const fuelRounds = structuredClone(state.monthData?.fuelRounds || {});
-    fuelRounds[String(weekNum)] = {
-      weekNum,
-      totalAmount,
-      note,
-      completed: fl.completed,
-      paidMembers: fl.paidMembers
-    };
-    playMicroSound("success"); closeSheet();
-    showIsland(`ตั้งค่าน้ำมัน สัปดาห์ที่ ${weekNum} = ${formatBaht(totalAmount)}`, "⛽");
+    fuelRounds[String(weekNum)] = { weekNum, totalAmount, note, completed: fl.completed, paidMembers: fl.paidMembers };
+    playMicroSound("success"); closeSheet(); showIsland(`ตั้งค่าน้ำมัน สัปดาห์ที่ ${weekNum} = ${formatBaht(totalAmount)}`, "⛽");
     await updateMonthField(state.monthKey, { fuelRounds });
   });
 }
@@ -1393,182 +1600,84 @@ function openFuelPaySheet(memberId, weekNum) {
     showIsland("กรุณากด '✏️ ตั้งค่า' ใส่ยอดค่าน้ำมันสัปดาห์นี้ก่อนครับ", "⚠️");
     return openEditFuelRoundSheet(weekNum);
   }
-
-  // ถ้าโอนครบแล้ว เปิดดูสลิปหรือกดยกเลิกสถานะได้
   if (existingPay?.paid) {
     openSheet(
       `⛽ สถานะโอนค่าน้ำมัน สัปดาห์ที่ ${weekNum}`,
-      `
-      <div class="space-y-3 text-center">
-        <div class="apple-sub rounded-2xl p-3.5">
-          <div class="text-sm font-extrabold t-success">✅ ${member.emoji} ${member.name} โอนครบแล้ว</div>
-          <div class="text-xl font-black t-main mt-1">${formatBaht(existingPay.amount || fl.perPerson)}</div>
-          <div class="text-[10px] t-muted mt-0.5">วันที่บันทึก: ${existingPay.date || "-"}</div>
-        </div>
+      `<div class="space-y-3 text-center">
+        <div class="apple-sub rounded-2xl p-3.5"><div class="text-sm font-extrabold t-success">✅ ${member.emoji} ${member.name} โอนครบแล้ว</div><div class="text-xl font-black t-main mt-1">${formatBaht(existingPay.amount || fl.perPerson)}</div><div class="text-[10px] t-muted mt-0.5">วันที่บันทึก: ${existingPay.date || "-"}</div></div>
         ${existingPay.slipUrl ? `<div class="apple-sub rounded-2xl p-2"><img src="${existingPay.slipUrl}" alt="สลิปค่าน้ำมัน" class="max-h-56 rounded-xl mx-auto object-contain" /></div>` : `<div class="text-xs t-muted">ไม่ได้แนบรูปสลิปไว้</div>`}
         ${!fl.completed ? `<button id="fpUndoBtn" type="button" class="w-full py-2.5 rounded-2xl text-xs font-bold apple-sub t-danger">↩️ ยกเลิกสถานะโอนของ ${member.name}</button>` : ""}
-      </div>
-    `
+      </div>`
     );
     document.getElementById("fpUndoBtn")?.addEventListener("click", async () => {
       const fuelRounds = structuredClone(state.monthData?.fuelRounds || {});
-      if (fuelRounds[String(weekNum)]?.paidMembers?.[memberId]) {
-        delete fuelRounds[String(weekNum)].paidMembers[memberId];
-      }
-      playMicroSound("alert"); closeSheet();
-      showIsland(`ยกเลิกสถานะโอนของ ${member.name} แล้ว`, "↩️");
+      if (fuelRounds[String(weekNum)]?.paidMembers?.[memberId]) delete fuelRounds[String(weekNum)].paidMembers[memberId];
+      playMicroSound("alert"); closeSheet(); showIsland(`ยกเลิกสถานะโอนของ ${member.name} แล้ว`, "↩️");
       await updateMonthField(state.monthKey, { fuelRounds });
     });
     return;
   }
-
-  if (fl.completed) {
-    return showIsland("รอบนี้ปิดแล้ว กดปุ่ม 'เปิดรอบนี้ใหม่' หากต้องการแก้ไข", "🔒");
-  }
+  if (fl.completed) return showIsland("รอบนี้ปิดแล้ว กดปุ่ม 'เปิดรอบนี้ใหม่' หากต้องการแก้ไข", "🔒");
 
   let uploadedSlipUrl = "";
   openSheet(
     `⛽ โอนค่าน้ำมัน สัปดาห์ที่ ${weekNum}`,
-    `
-    <div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between">
-      <div><div class="text-xs font-bold t-accent">ยอดค่าน้ำมันที่ต้องโอน</div><div class="text-[10px] t-muted">${fl.note}</div></div>
-      <div class="text-2xl font-black t-accent">${formatBaht(fl.perPerson)}</div>
-    </div>
-    <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5">
-      <div id="fpQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div>
-      <div class="min-w-0 flex-1 space-y-1">
-        <div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div>
-        <div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div>
-        <button id="fpCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลขพร้อมเพย์</button>
-      </div>
-    </div>
-    <div class="space-y-2">
-      <label class="block text-[11px] font-bold t-muted">📎 แนบสลิปโอนเงินของ ${member.name} (ย่อภาพ + OCR + กันสลิปซ้ำ):</label>
-      <input id="fpSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
-      <div id="fpOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
-      <img id="fpSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" />
-      <button id="fpConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนค่าน้ำมัน ${formatBaht(fl.perPerson)}</button>
-    </div>
-  `,
+    `<div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between"><div><div class="text-xs font-bold t-accent">ยอดค่าน้ำมันที่ต้องโอน</div><div class="text-[10px] t-muted">${fl.note}</div></div><div class="text-2xl font-black t-accent">${formatBaht(fl.perPerson)}</div></div>
+    <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5"><div id="fpQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div><div class="min-w-0 flex-1 space-y-1"><div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div><div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div><button id="fpCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลขพร้อมเพย์</button></div></div>
+    <div class="space-y-2"><label class="block text-[11px] font-bold t-muted">📎 แนบสลิปโอนเงินของ ${member.name}:</label><input id="fpSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" /><div id="fpOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div><img id="fpSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" /><button id="fpConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนค่าน้ำมัน ${formatBaht(fl.perPerson)}</button></div>`,
     `ผู้โอน: ${member.emoji} ${member.name}`
   );
-
   const body = document.getElementById("sheetBody");
   setTimeout(() => renderPromptPayQr(body.querySelector("#fpQrCanvas"), fl.perPerson), 40);
   body.querySelector("#fpCopyPpBtn").addEventListener("click", copyPromptPayId);
-
   body.querySelector("#fpSlipInput").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const statusEl = body.querySelector("#fpOcrStatus");
     const imgEl = body.querySelector("#fpSlipPreview");
-    statusEl.classList.remove("hidden");
-    statusEl.textContent = "🗜️ กำลังย่อภาพ & สแกน OCR...";
+    statusEl.classList.remove("hidden"); statusEl.textContent = "🗜️ กำลังย่อภาพ & สแกน OCR...";
     const compressed = await compressSlipImage(file);
     imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
     const ocr = await scanSlipAmount(compressed.dataUrl);
     statusEl.textContent = ocr.amount ? `✅ อ่านยอดจากสลิปได้ ${formatBaht(ocr.amount)}` : "✅ อัปโหลดสลิปเรียบร้อย";
     try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
   });
-
   body.querySelector("#fpConfirmBtn").addEventListener("click", async () => {
     const fp = buildSlipFingerprint({ amount: fl.perPerson, dateStr: getThaiTodayStr(), note: `fuel_w${weekNum}_${memberId}` });
     const existingHashes = state.monthData?.slipHashes || [];
-    if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
-      playMicroSound("alert"); triggerHaptic([35, 45, 35]);
-      return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫");
-    }
-
+    if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) { playMicroSound("alert"); triggerHaptic([35, 45, 35]); return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫"); }
     const fuelRounds = structuredClone(state.monthData?.fuelRounds || {});
     const curRound = fuelRounds[String(weekNum)] || { weekNum, totalAmount: fl.totalAmount, note: fl.note, completed: false, paidMembers: {} };
     if (!curRound.paidMembers) curRound.paidMembers = {};
-    curRound.paidMembers[memberId] = {
-      paid: true,
-      amount: fl.perPerson,
-      date: getThaiTodayStr(),
-      slipUrl: uploadedSlipUrl
-    };
+    curRound.paidMembers[memberId] = { paid: true, amount: fl.perPerson, date: getThaiTodayStr(), slipUrl: uploadedSlipUrl };
     fuelRounds[String(weekNum)] = curRound;
-
     const stats = { ...(state.globalData?.stats || {}) };
     const uStat = getMemberStats(memberId);
     uStat.fastPay = (uStat.fastPay || 0) + 1;
     if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
     stats[memberId] = uStat;
-
     playMicroSound("success"); spawnCelebration("confetti", 28); closeSheet();
     showIsland(`${member.name} เติมเข้าถัง +${formatBaht(fl.perPerson)} แล้ว!`, "⛽");
-    await Promise.all([
-      updateMonthField(state.monthKey, {
-        fuelRounds,
-        slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes
-      }),
-      updateGlobalField({ stats })
-    ]);
+    await Promise.all([updateMonthField(state.monthKey, { fuelRounds, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
   });
 }
 
-// ==========================================================================
-// 10. FUND WITHDRAWAL, AIS FIBRE ROLLOVER & BILL/FUND PAY SHEETS
-// ==========================================================================
 function openFundWithdrawSheet() {
   playMicroSound("tap");
   let uploadedSlipUrl = "";
   let draftItems = [{ name: "", category: "supplies", amount: "" }];
-
   openSheet(
     "💸 เบิกเงินจากกองกลาง",
     `<div class="space-y-3">
-      <div>
-        <label class="text-[11px] font-bold t-muted">👤 ใครเป็นคนเบิกเงิน?</label>
-        <select id="fwMemberSelect" class="w-full apple-sub rounded-xl px-3 py-2 text-xs font-bold t-main outline-none mt-1" style="background: var(--card-solid);">
-          ${MEMBERS.map((m) => `<option value="${m.id}" ${m.id === state.currentUserId ? "selected" : ""}>${m.emoji} ${m.name}</option>`).join("")}
-        </select>
-      </div>
-      <div class="space-y-1.5">
-        <label class="text-[11px] font-bold t-muted">📎 แนบสลิปใบเสร็จ (สแกนยอด OCR อัตโนมัติ)</label>
-        <input id="fwSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
-        <div id="fwOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
-        <img id="fwSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color:var(--card-border);" />
-      </div>
-      <div class="grid grid-cols-2 gap-2">
-        <div>
-          <label class="text-[11px] font-bold t-muted">ยอดรวมตามสลิป (บาท)</label>
-          <input id="fwSlipTotal" type="number" step="0.01" placeholder="เช่น 451.25" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-main outline-none mt-1" />
-        </div>
-        <div>
-          <label class="text-[11px] font-bold t-muted">วันที่</label>
-          <input id="fwDateInput" type="text" value="${getThaiTodayStr()}" class="w-full apple-sub rounded-xl px-3 py-2 text-sm t-main outline-none mt-1" />
-        </div>
-      </div>
-      <div class="apple-sub rounded-2xl p-3 space-y-2">
-        <label class="flex items-center gap-2 cursor-pointer">
-          <input id="fwHasPersonal" type="checkbox" class="w-4 h-4 accent-sky-400" />
-          <span class="text-xs font-bold t-warning">✂️ แยกเงินส่วนตัวออกจากบิลนี้ (ซื้อของตัวเองรวมในสลิป)</span>
-        </label>
-        <div id="fwPersonalFields" class="hidden grid grid-cols-2 gap-2 pt-1">
-          <input id="fwPersonalAmt" type="number" step="0.01" placeholder="ยอดส่วนตัว (เช่น 75)" class="apple-sub rounded-xl px-2.5 py-2 text-xs font-bold t-warning outline-none" />
-          <input id="fwPersonalNote" type="text" placeholder="รายละเอียดของส่วนตัว" class="apple-sub rounded-xl px-2.5 py-2 text-xs t-main outline-none" />
-        </div>
-      </div>
-      <div class="space-y-2">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold t-main">🛒 รายการสินค้าที่ซื้อเข้าบ้าน</span>
-          <button id="fwAddItemBtn" type="button" class="px-2.5 py-1 rounded-xl text-[11px] font-bold" style="background: var(--accent-soft); color: var(--accent);">+ เพิ่มสินค้า</button>
-        </div>
-        <div id="fwItemsContainer" class="space-y-2"></div>
-      </div>
-      <div class="apple-sub rounded-2xl p-3.5 space-y-1">
-        <div class="flex justify-between text-xs"><span class="t-muted">ยอดรวมสินค้าที่ระบุ:</span><strong id="fwItemsSumText" class="t-main">0 ฿</strong></div>
-        <div class="flex justify-between text-sm font-black pt-1 border-t" style="border-color: var(--card-border);">
-          <span class="t-accent">ยอดเบิกกองกลางจริง:</span>
-          <span id="fwNetAmountText" class="t-accent">0 ฿</span>
-        </div>
-      </div>
+      <div><label class="text-[11px] font-bold t-muted">👤 ใครเป็นคนเบิกเงิน?</label><select id="fwMemberSelect" class="w-full apple-sub rounded-xl px-3 py-2 text-xs font-bold t-main outline-none mt-1" style="background: var(--card-solid);">${MEMBERS.map((m) => `<option value="${m.id}" ${m.id === state.currentUserId ? "selected" : ""}>${m.emoji} ${m.name}</option>`).join("")}</select></div>
+      <div class="space-y-1.5"><label class="text-[11px] font-bold t-muted">📎 แนบสลิปใบเสร็จ (สแกนยอด OCR อัตโนมัติ)</label><input id="fwSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" /><div id="fwOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div><img id="fwSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color:var(--card-border);" /></div>
+      <div class="grid grid-cols-2 gap-2"><div><label class="text-[11px] font-bold t-muted">ยอดรวมตามสลิป (บาท)</label><input id="fwSlipTotal" type="number" step="0.01" placeholder="เช่น 451.25" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-main outline-none mt-1" /></div><div><label class="text-[11px] font-bold t-muted">วันที่</label><input id="fwDateInput" type="text" value="${getThaiTodayStr()}" class="w-full apple-sub rounded-xl px-3 py-2 text-sm t-main outline-none mt-1" /></div></div>
+      <div class="apple-sub rounded-2xl p-3 space-y-2"><label class="flex items-center gap-2 cursor-pointer"><input id="fwHasPersonal" type="checkbox" class="w-4 h-4 accent-sky-400" /><span class="text-xs font-bold t-warning">✂️ แยกเงินส่วนตัวออกจากบิลนี้ (ซื้อของตัวเองรวมในสลิป)</span></label><div id="fwPersonalFields" class="hidden grid grid-cols-2 gap-2 pt-1"><input id="fwPersonalAmt" type="number" step="0.01" placeholder="ยอดส่วนตัว (เช่น 75)" class="apple-sub rounded-xl px-2.5 py-2 text-xs font-bold t-warning outline-none" /><input id="fwPersonalNote" type="text" placeholder="รายละเอียดของส่วนตัว" class="apple-sub rounded-xl px-2.5 py-2 text-xs t-main outline-none" /></div></div>
+      <div class="space-y-2"><div class="flex items-center justify-between"><span class="text-xs font-bold t-main">🛒 รายการสินค้าที่ซื้อเข้าบ้าน</span><button id="fwAddItemBtn" type="button" class="px-2.5 py-1 rounded-xl text-[11px] font-bold" style="background: var(--accent-soft); color: var(--accent);">+ เพิ่มสินค้า</button></div><div id="fwItemsContainer" class="space-y-2"></div></div>
+      <div class="apple-sub rounded-2xl p-3.5 space-y-1"><div class="flex justify-between text-xs"><span class="t-muted">ยอดรวมสินค้าที่ระบุ:</span><strong id="fwItemsSumText" class="t-main">0 ฿</strong></div><div class="flex justify-between text-sm font-black pt-1 border-t" style="border-color: var(--card-border);"><span class="t-accent">ยอดเบิกกองกลางจริง:</span><span id="fwNetAmountText" class="t-accent">0 ฿</span></div></div>
       <button id="fwSaveBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันเบิกเงินจากกองกลาง</button>
     </div>`
   );
-
   const body = document.getElementById("sheetBody");
   const slipTotalEl = body.querySelector("#fwSlipTotal");
   const hasPersonalEl = body.querySelector("#fwHasPersonal");
@@ -1590,15 +1699,12 @@ function openFundWithdrawSheet() {
     itemsContainer.innerHTML = draftItems.map((it, idx) => `
       <div class="apple-sub rounded-xl p-2 space-y-1.5">
         <div class="flex gap-1.5">
-          <select data-item-cat="${idx}" class="apple-sub rounded-lg px-2 py-1.5 text-[11px] t-main outline-none" style="background: var(--card-solid);">
-            ${WITHDRAW_CATEGORIES.map((c) => `<option value="${c.id}" ${c.id === it.category ? "selected" : ""}>${c.label}</option>`).join("")}
-          </select>
+          <select data-item-cat="${idx}" class="apple-sub rounded-lg px-2 py-1.5 text-[11px] t-main outline-none" style="background: var(--card-solid);">${WITHDRAW_CATEGORIES.map((c) => `<option value="${c.id}" ${c.id === it.category ? "selected" : ""}>${c.label}</option>`).join("")}</select>
           <input data-item-amt="${idx}" type="number" step="0.01" value="${it.amount}" placeholder="ราคา (฿)" class="apple-sub rounded-lg px-2 py-1.5 text-xs font-bold t-accent w-24 outline-none" />
           ${draftItems.length > 1 ? `<button type="button" data-item-del="${idx}" class="apple-sub px-2 rounded-lg text-xs t-danger">✕</button>` : ""}
         </div>
-        <input data-item-name="${idx}" type="text" value="${it.name}" placeholder="ชื่อสินค้า / รายละเอียด เช่น น้ำดื่ม 3 แพ็ก, ปลั๊กพ่วง" class="w-full apple-sub rounded-lg px-2.5 py-1.5 text-xs t-main outline-none" />
+        <input data-item-name="${idx}" type="text" value="${it.name}" placeholder="ชื่อสินค้า / รายละเอียด" class="w-full apple-sub rounded-lg px-2.5 py-1.5 text-xs t-main outline-none" />
       </div>`).join("");
-
     itemsContainer.querySelectorAll("[data-item-cat]").forEach((el) => el.addEventListener("change", () => { draftItems[el.dataset.itemCat].category = el.value; }));
     itemsContainer.querySelectorAll("[data-item-name]").forEach((el) => el.addEventListener("input", () => { draftItems[el.dataset.itemName].name = el.value; }));
     itemsContainer.querySelectorAll("[data-item-amt]").forEach((el) => el.addEventListener("input", () => { draftItems[el.dataset.itemAmt].amount = el.value; calcNet(); }));
@@ -1610,14 +1716,12 @@ function openFundWithdrawSheet() {
   hasPersonalEl.addEventListener("change", () => { personalFieldsEl.classList.toggle("hidden", !hasPersonalEl.checked); calcNet(); });
   slipTotalEl.addEventListener("input", calcNet);
   personalAmtEl.addEventListener("input", calcNet);
-
   body.querySelector("#fwSlipInput").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const statusEl = body.querySelector("#fwOcrStatus");
     const imgEl = body.querySelector("#fwSlipPreview");
-    statusEl.classList.remove("hidden");
-    statusEl.textContent = "🗜️ กำลังย่อภาพ & สแกน OCR...";
+    statusEl.classList.remove("hidden"); statusEl.textContent = "🗜️ กำลังย่อภาพ & สแกน OCR...";
     const compressed = await compressSlipImage(file);
     imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
     const ocr = await scanSlipAmount(compressed.dataUrl, (p) => { statusEl.textContent = `🔍 สแกนยอดสลิป... ${p}%`; });
@@ -1625,43 +1729,25 @@ function openFundWithdrawSheet() {
     else { statusEl.textContent = "✅ อัปโหลดสลิปเรียบร้อย กรอกยอดได้เลย"; }
     try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
   });
-
   body.querySelector("#fwSaveBtn").addEventListener("click", async () => {
     const { slipTotal, personalAmt, netAmount } = calcNet();
     if (netAmount <= 0) return showIsland("กรุณากรอกยอดเบิกเข้าบ้านให้มากกว่า 0 บาท", "⚠️");
     const memberId = body.querySelector("#fwMemberSelect").value;
     const dateStr = body.querySelector("#fwDateInput").value.trim() || getThaiTodayStr();
     const personalNote = body.querySelector("#fwPersonalNote").value.trim();
-    const validItems = draftItems.map((it) => ({
-      name: it.name.trim() || WITHDRAW_CATEGORIES.find((c) => c.id === it.category)?.label || "ของใช้บ้าน",
-      category: it.category, amount: parseFloat(it.amount) || 0
-    })).filter((it) => it.name);
-
+    const validItems = draftItems.map((it) => ({ name: it.name.trim() || WITHDRAW_CATEGORIES.find((c) => c.id === it.category)?.label || "ของใช้บ้าน", category: it.category, amount: parseFloat(it.amount) || 0 })).filter((it) => it.name);
     const fp = buildSlipFingerprint({ amount: netAmount, dateStr, note: `fw_${memberId}_${validItems.map((x) => x.name).join("_")}` });
     const existingHashes = state.monthData?.slipHashes || [];
-    if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
-      playMicroSound("alert"); triggerHaptic([35, 45, 35]);
-      return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫");
-    }
-
-    const fundWithdrawals = [...cleanList(state.monthData?.fundWithdrawals), {
-      id: `fw_${Date.now()}`, memberId, date: dateStr, slipTotal, personalAmount: personalAmt, personalNote,
-      amount: netAmount, items: validItems, summaryText: validItems.map((x) => x.name).join(", "),
-      slipUrl: uploadedSlipUrl, url: uploadedSlipUrl
-    }];
+    if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) { playMicroSound("alert"); triggerHaptic([35, 45, 35]); return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫"); }
+    const fundWithdrawals = [...cleanList(state.monthData?.fundWithdrawals), { id: `fw_${Date.now()}`, memberId, date: dateStr, slipTotal, personalAmount: personalAmt, personalNote, amount: netAmount, items: validItems, summaryText: validItems.map((x) => x.name).join(", "), slipUrl: uploadedSlipUrl, url: uploadedSlipUrl }];
     const stats = { ...(state.globalData?.stats || {}) };
     const uStat = getMemberStats(memberId);
     if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
     stats[memberId] = uStat;
-
     playMicroSound("success"); spawnCelebration("confetti", 28); closeSheet();
     showIsland(`เบิกกองกลาง ${formatBaht(netAmount)} เรียบร้อยแล้ว`, "💸");
-    await Promise.all([
-      updateMonthField(state.monthKey, { fundWithdrawals, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }),
-      updateGlobalField({ stats })
-    ]);
+    await Promise.all([updateMonthField(state.monthKey, { fundWithdrawals, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
   });
-
   renderItemRows();
 }
 
@@ -1669,33 +1755,21 @@ function openInternetRolloverSheet() {
   playMicroSound("tap");
   const curNet = Number(state.monthData?.bills?.internet) || 0;
   const r = state.monthData?.internetRollover || { enabled: false, prevAmount: 666.96, currentAmount: curNet || 642, prevLabel: "พ.ย.", dueDay: 28 };
-
   openSheet(
     "🌐 ตั้งค่าทบยอดเน็ต AIS Fibre (สูงสุด 2 เดือน)",
     `<div class="space-y-3">
-      <label class="apple-sub rounded-2xl p-3 flex items-center gap-2.5 cursor-pointer">
-        <input id="irEnabledCb" type="checkbox" class="w-4 h-4 accent-sky-400" ${r.enabled ? "checked" : ""} />
-        <div><div class="text-xs font-bold t-main">เปิดโหมดทบยอดเน็ต 2 เดือน</div><div class="text-[10px] t-muted">รวมยอดค้างเดือนก่อนเข้ากับยอดเดือนนี้เพื่อหาร 4 คน</div></div>
-      </label>
-      <div class="grid grid-cols-2 gap-2">
-        <div><label class="text-[11px] t-muted">ชื่อเดือนก่อน</label><input id="irPrevLabel" type="text" value="${r.prevLabel || "พ.ย."}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" /></div>
-        <div><label class="text-[11px] t-muted">ครบกำหนดวันที่</label><input id="irDueDay" type="number" value="${r.dueDay || 28}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" /></div>
-      </div>
-      <div><label class="text-[11px] t-muted">ยอดค้างเดือนก่อน (บาท) เช่น พ.ย. 666.96</label><input id="irPrevAmt" type="number" step="0.01" value="${r.prevAmount || 0}" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-warning outline-none mt-1" /></div>
-      <div><label class="text-[11px] t-muted">ยอดเน็ตเดือนปัจจุบัน (บาท) เช่น 642</label><input id="irCurAmt" type="number" step="0.01" value="${r.currentAmount || 0}" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-accent outline-none mt-1" /></div>
-      <div class="apple-sub rounded-2xl p-3 flex items-center justify-between">
-        <div><div class="text-xs font-bold t-main">ยอดเน็ตที่จะนำไปหารบิลบ้าน</div><div id="irPerPersonPreview" class="text-[10px] t-muted">หาร 4 คน</div></div>
-        <div id="irTotalPreview" class="text-xl font-black t-accent">0 ฿</div>
-      </div>
+      <label class="apple-sub rounded-2xl p-3 flex items-center gap-2.5 cursor-pointer"><input id="irEnabledCb" type="checkbox" class="w-4 h-4 accent-sky-400" ${r.enabled ? "checked" : ""} /><div><div class="text-xs font-bold t-main">เปิดโหมดทบยอดเน็ต 2 เดือน</div><div class="text-[10px] t-muted">รวมยอดค้างเดือนก่อนเข้ากับยอดเดือนนี้เพื่อหาร 4 คน</div></div></label>
+      <div class="grid grid-cols-2 gap-2"><div><label class="text-[11px] t-muted">ชื่อเดือนก่อน</label><input id="irPrevLabel" type="text" value="${r.prevLabel || "พ.ย."}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" /></div><div><label class="text-[11px] t-muted">ครบกำหนดวันที่</label><input id="irDueDay" type="number" value="${r.dueDay || 28}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" /></div></div>
+      <div><label class="text-[11px] t-muted">ยอดค้างเดือนก่อน (บาท)</label><input id="irPrevAmt" type="number" step="0.01" value="${r.prevAmount || 0}" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-warning outline-none mt-1" /></div>
+      <div><label class="text-[11px] t-muted">ยอดเน็ตเดือนปัจจุบัน (บาท)</label><input id="irCurAmt" type="number" step="0.01" value="${r.currentAmount || 0}" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-accent outline-none mt-1" /></div>
+      <div class="apple-sub rounded-2xl p-3 flex items-center justify-between"><div><div class="text-xs font-bold t-main">ยอดเน็ตที่จะนำไปหารบิลบ้าน</div><div id="irPerPersonPreview" class="text-[10px] t-muted">หาร 4 คน</div></div><div id="irTotalPreview" class="text-xl font-black t-accent">0 ฿</div></div>
       <button id="irSaveBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold">💾 บันทึกค่าเน็ต &amp; อัปเดตบิลบ้าน</button>
     </div>`
   );
-
   const body = document.getElementById("sheetBody");
   const cb = body.querySelector("#irEnabledCb");
   const prevEl = body.querySelector("#irPrevAmt");
   const curEl = body.querySelector("#irCurAmt");
-
   const updatePreview = () => {
     const prev = parseFloat(prevEl.value) || 0;
     const cur = parseFloat(curEl.value) || 0;
@@ -1704,18 +1778,12 @@ function openInternetRolloverSheet() {
     body.querySelector("#irPerPersonPreview").textContent = `หาร ${MEMBERS.length} คน = คนละ ${formatBaht(total / MEMBERS.length)}`;
     return { prev, cur, total };
   };
-
   [cb, prevEl, curEl].forEach((el) => el.addEventListener("input", updatePreview));
   cb.addEventListener("change", updatePreview);
   updatePreview();
-
   body.querySelector("#irSaveBtn").addEventListener("click", async () => {
     const { prev, cur, total } = updatePreview();
-    const internetRollover = {
-      enabled: cb.checked, prevAmount: prev, currentAmount: cur,
-      prevLabel: body.querySelector("#irPrevLabel").value.trim() || "เดือนก่อน",
-      dueDay: Number(body.querySelector("#irDueDay").value) || 28
-    };
+    const internetRollover = { enabled: cb.checked, prevAmount: prev, currentAmount: cur, prevLabel: body.querySelector("#irPrevLabel").value.trim() || "เดือนก่อน", dueDay: Number(body.querySelector("#irDueDay").value) || 28 };
     const nextBills = { ...(state.monthData?.bills || {}), internet: total };
     playMicroSound("success"); closeSheet();
     showIsland(cb.checked ? `เปิดทบยอดเน็ต 2 เดือนรวม ${formatBaht(total)} แล้ว` : `อัปเดตค่าเน็ตเป็น ${formatBaht(total)} แล้ว`, "🌐");
@@ -1728,74 +1796,26 @@ function openHousePaySheet(memberId) {
   const member = getMemberById(memberId);
   const summary = calculateBillsSummary(state.monthData);
   const status = summary.memberStatus.find((x) => x.member.id === member.id);
-  const categories = BILL_CATEGORIES.map((c) => ({
-    ...c, color: BILL_COLORS[c.key], perPerson: summary.perCategory[c.key].perPerson, paid: Boolean(status?.categories?.[c.key])
-  }));
+  const categories = BILL_CATEGORIES.map((c) => ({ ...c, color: BILL_COLORS[c.key], perPerson: summary.perCategory[c.key].perPerson, paid: Boolean(status?.categories?.[c.key]) }));
   const allMemberBillSlips = cleanList(state.monthData?.billTransactions?.length ? state.monthData.billTransactions : state.monthData?.billSlips);
   const existingSlips = allMemberBillSlips.filter((t) => t.memberId === member.id);
-
   let payMode = "all";
   let uploadedSlipUrl = "";
 
   openSheet(
     "🧾 แนบสลิปจ่ายค่าบ้าน",
-    `<div class="seg-2">
-      <div id="hpModePill" class="seg-2-pill"></div>
-      <button id="hpBtnAll" type="button" class="seg-btn" style="color: var(--accent-text);">💰 จ่ายรวมก้อนเดียว</button>
-      <button id="hpBtnSplit" type="button" class="seg-btn t-muted">🧾 จ่ายแยกตามหมวด</button>
-    </div>
-    <div id="hpLumpBox" class="apple-sub rounded-2xl p-3.5 space-y-2">
-      <div class="text-[11px] font-bold t-accent">📋 รายละเอียดที่มาของยอดที่ต้องโอน:</div>
-      <div id="hpLumpList" class="space-y-1.5 text-xs"></div>
-    </div>
-    <div id="hpSplitBox" class="hidden apple-sub rounded-2xl p-3.5 space-y-2">
-      <div class="text-[11px] font-bold t-muted">ติ๊กเลือกรายการบิลที่จะจ่ายในสลิปนี้:</div>
-      <div class="space-y-1.5">
-        ${categories.map((c) => `
-          <label class="flex items-center justify-between p-2.5 rounded-xl border ${c.paid ? "opacity-55" : "cursor-pointer"}" style="background: var(--card-bg); border-color: var(--card-border);">
-            <div class="flex items-center gap-2">
-              <input type="checkbox" value="${c.key}" data-amt="${c.perPerson}" class="hp-cat-cb w-4 h-4 accent-sky-400" ${c.paid ? "disabled" : "checked"}>
-              <span class="w-2.5 h-2.5 rounded-full" style="background:${c.color};"></span>
-              <span class="text-xs font-semibold t-main ${c.paid ? "line-through" : ""}">${c.label}</span>
-              ${c.paid ? '<span class="text-[9px] t-success font-bold">จ่ายแล้ว</span>' : ""}
-            </div>
-            <span class="text-xs font-extrabold t-accent">${formatBaht(c.perPerson)}</span>
-          </label>`).join("")}
-      </div>
-    </div>
-    <div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between">
-      <div><div class="text-xs font-bold t-accent">ยอดที่ต้องโอนรอบนี้</div><div id="hpSummarySub" class="text-[10px] t-muted">รวมทุกรายการที่ค้าง</div></div>
-      <div id="hpTotalPreview" class="text-2xl font-black t-accent">0 ฿</div>
-    </div>
-    <div id="hpQrBox" class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5">
-      <div id="hpQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm flex items-center justify-center [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div>
-      <div class="min-w-0 flex-1 space-y-1">
-        <div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div>
-        <div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div>
-        <button id="hpCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลขพร้อมเพย์</button>
-      </div>
-    </div>
-    <div id="hpSlipSection" class="space-y-2">
-      <label class="block text-[11px] font-bold t-muted">📎 แนบสลิปโอนเงินของ ${member.name}:</label>
-      <input id="hpSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
-      <div id="hpOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
-      <img id="hpSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" />
-      <button id="hpConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันแนบสลิป &amp; บันทึกจ่ายบิล</button>
-    </div>
-    ${existingSlips.length > 0 ? `
-      <div class="pt-2 space-y-1.5 border-t" style="border-color: var(--card-border);">
-        <div class="text-[11px] font-bold t-muted">🖼️ สลิปที่แนบแล้วของ ${member.name}:</div>
-        ${existingSlips.map((s) => {
-          const sUrl = s.slipUrl || s.url || "";
-          return `<div class="apple-sub rounded-xl p-2.5 flex items-center justify-between text-xs"><div class="min-w-0"><div class="font-bold t-main truncate">${s.label}</div><div class="text-[10px] t-muted">${s.date || "-"} • ${formatBaht(s.amount)}</div></div>${sUrl ? `<button type="button" data-hp-view-slip="${sUrl}" data-hp-slip-title="${member.name} • ${s.label}" class="apple-sub px-2.5 py-1 rounded-lg text-[10px] font-bold t-accent">ดูสลิป</button>` : ""}</div>`;
-        }).join("")}
-      </div>` : ""}`,
+    `<div class="seg-2"><div id="hpModePill" class="seg-2-pill"></div><button id="hpBtnAll" type="button" class="seg-btn" style="color: var(--accent-text);">💰 จ่ายรวมก้อนเดียว</button><button id="hpBtnSplit" type="button" class="seg-btn t-muted">🧾 จ่ายแยกตามหมวด</button></div>
+    <div id="hpLumpBox" class="apple-sub rounded-2xl p-3.5 space-y-2"><div class="text-[11px] font-bold t-accent">📋 รายละเอียดที่มาของยอดที่ต้องโอน:</div><div id="hpLumpList" class="space-y-1.5 text-xs"></div></div>
+    <div id="hpSplitBox" class="hidden apple-sub rounded-2xl p-3.5 space-y-2"><div class="text-[11px] font-bold t-muted">ติ๊กเลือกรายการบิลที่จะจ่ายในสลิปนี้:</div><div class="space-y-1.5">${categories.map((c) => `<label class="flex items-center justify-between p-2.5 rounded-xl border ${c.paid ? "opacity-55" : "cursor-pointer"}" style="background: var(--card-bg); border-color: var(--card-border);"><div class="flex items-center gap-2"><input type="checkbox" value="${c.key}" data-amt="${c.perPerson}" class="hp-cat-cb w-4 h-4 accent-sky-400" ${c.paid ? "disabled" : "checked"}><span class="w-2.5 h-2.5 rounded-full" style="background:${c.color};"></span><span class="text-xs font-semibold t-main ${c.paid ? "line-through" : ""}">${c.label}</span>${c.paid ? '<span class="text-[9px] t-success font-bold">จ่ายแล้ว</span>' : ""}</div><span class="text-xs font-extrabold t-accent">${formatBaht(c.perPerson)}</span></label>`).join("")}</div></div>
+    <div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between"><div><div class="text-xs font-bold t-accent">ยอดที่ต้องโอนรอบนี้</div><div id="hpSummarySub" class="text-[10px] t-muted">รวมทุกรายการที่ค้าง</div></div><div id="hpTotalPreview" class="text-2xl font-black t-accent">0 ฿</div></div>
+    <div id="hpQrBox" class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5"><div id="hpQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm flex items-center justify-center [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div><div class="min-w-0 flex-1 space-y-1"><div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div><div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div><button id="hpCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลขพร้อมเพย์</button></div></div>
+    <div id="hpSlipSection" class="space-y-2"><label class="block text-[11px] font-bold t-muted">📎 แนบสลิปโอนเงินของ ${member.name}:</label><input id="hpSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" /><div id="hpOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div><img id="hpSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" /><button id="hpConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันแนบสลิป &amp; บันทึกจ่ายบิล</button></div>
+    ${existingSlips.length > 0 ? `<div class="pt-2 space-y-1.5 border-t" style="border-color: var(--card-border);"><div class="text-[11px] font-bold t-muted">🖼️ สลิปที่แนบแล้วของ ${member.name}:</div>${existingSlips.map((s) => { const sUrl = s.slipUrl || s.url || ""; return `<div class="apple-sub rounded-xl p-2.5 flex items-center justify-between text-xs"><div class="min-w-0"><div class="font-bold t-main truncate">${s.label}</div><div class="text-[10px] t-muted">${s.date || "-"} • ${formatBaht(s.amount)}</div></div>${sUrl ? `<button type="button" data-hp-view-slip="${sUrl}" data-hp-slip-title="${member.name} • ${s.label}" class="apple-sub px-2.5 py-1 rounded-lg text-[10px] font-bold t-accent">ดูสลิป</button>` : ""}</div>`; }).join("")}</div>` : ""}`,
     `ผู้จ่าย: ${member.emoji} ${member.name}`
   );
 
   const body = document.getElementById("sheetBody");
   body.querySelectorAll("[data-hp-view-slip]").forEach((btn) => btn.addEventListener("click", () => openSlipViewer(btn.getAttribute("data-hp-view-slip"), btn.getAttribute("data-hp-slip-title"))));
-
   const getSelection = () => {
     if (payMode === "all") {
       const unpaid = categories.filter((c) => !c.paid && c.perPerson > 0);
@@ -1805,14 +1825,10 @@ function openHousePaySheet(memberId) {
     const picked = categories.filter((c) => checkedKeys.includes(c.key));
     return { ids: picked.map((c) => c.key), items: picked, sum: Math.round(picked.reduce((s, c) => s + c.perPerson, 0) * 100) / 100 };
   };
-
   const refreshTotals = () => {
     const { items, sum } = getSelection();
     const lumpEl = body.querySelector("#hpLumpList");
-    lumpEl.innerHTML = items.length === 0
-      ? `<div class="t-success font-bold text-center py-1">✅ จ่ายครบทุกหมวดในเดือนนี้แล้ว</div>`
-      : items.map((c) => `<div class="flex items-center justify-between"><span class="flex items-center gap-1.5 t-main"><span class="w-2 h-2 rounded-full" style="background:${c.color};"></span>${c.label}</span><span class="font-bold t-main">${formatBaht(c.perPerson)}</span></div>`).join("") +
-        `<div class="border-t pt-1.5 mt-1.5 flex items-center justify-between font-extrabold" style="border-color: var(--card-border);"><span class="t-accent">รวมทั้งหมด (${items.length} รายการ)</span><span class="t-accent">${formatBaht(sum)}</span></div>`;
+    lumpEl.innerHTML = items.length === 0 ? `<div class="t-success font-bold text-center py-1">✅ จ่ายครบทุกหมวดในเดือนนี้แล้ว</div>` : items.map((c) => `<div class="flex items-center justify-between"><span class="flex items-center gap-1.5 t-main"><span class="w-2 h-2 rounded-full" style="background:${c.color};"></span>${c.label}</span><span class="font-bold t-main">${formatBaht(c.perPerson)}</span></div>`).join("") + `<div class="border-t pt-1.5 mt-1.5 flex items-center justify-between font-extrabold" style="border-color: var(--card-border);"><span class="t-accent">รวมทั้งหมด (${items.length} รายการ)</span><span class="t-accent">${formatBaht(sum)}</span></div>`;
     body.querySelector("#hpSummarySub").textContent = items.length ? `รวม ${items.length} รายการที่เลือก` : "ไม่มียอดค้างชำระ";
     body.querySelector("#hpTotalPreview").textContent = formatBaht(sum);
     const hasPay = sum > 0;
@@ -1820,7 +1836,6 @@ function openHousePaySheet(memberId) {
     body.querySelector("#hpSlipSection").classList.toggle("hidden", !hasPay);
     if (hasPay) renderPromptPayQr(body.querySelector("#hpQrCanvas"), sum);
   };
-
   const setMode = (m) => {
     payMode = m; playMicroSound("tap");
     body.querySelector("#hpModePill").style.transform = m === "all" ? "translateX(0%)" : "translateX(100%)";
@@ -1830,12 +1845,10 @@ function openHousePaySheet(memberId) {
     body.querySelector("#hpSplitBox").classList.toggle("hidden", m !== "split");
     refreshTotals();
   };
-
   body.querySelector("#hpBtnAll").addEventListener("click", () => setMode("all"));
   body.querySelector("#hpBtnSplit").addEventListener("click", () => setMode("split"));
   body.querySelectorAll(".hp-cat-cb").forEach((cb) => cb.addEventListener("change", refreshTotals));
   body.querySelector("#hpCopyPpBtn").addEventListener("click", copyPromptPayId);
-
   body.querySelector("#hpSlipInput").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1848,24 +1861,17 @@ function openHousePaySheet(memberId) {
     statusEl.textContent = ocr.amount ? `✅ อ่านยอดจากสลิปได้ ${formatBaht(ocr.amount)}` : "✅ อัปโหลดสลิปพร้อมบันทึก";
     try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
   });
-
   body.querySelector("#hpConfirmBtn").addEventListener("click", async () => {
     const { ids, items, sum } = getSelection();
     if (ids.length === 0 || sum <= 0) return showIsland("กรุณาเลือกรายการที่ต้องการจ่าย", "⚠️");
     const fp = buildSlipFingerprint({ amount: sum, dateStr: getThaiTodayStr(), note: `bill_${member.id}_${ids.join("_")}` });
     const existingHashes = state.monthData?.slipHashes || [];
-    if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
-      playMicroSound("alert"); triggerHaptic([35, 45, 35]);
-      return showIsland("🚨 ตรวจพบสลิปซ้ำ! ระบบบล็อกการบันทึกเบิ้ลให้แล้ว", "🚫");
-    }
-
+    if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) { playMicroSound("alert"); triggerHaptic([35, 45, 35]); return showIsland("🚨 ตรวจพบสลิปซ้ำ!", "🚫"); }
     const memberBills = structuredClone(state.monthData?.memberBills || {});
     if (!memberBills[member.id]) memberBills[member.id] = { rent: false, water: false, electric: false, internet: false };
     ids.forEach((k) => { memberBills[member.id][k] = true; });
-
     const labelStr = payMode === "all" ? "จ่ายบิลรวมทุกหมวด" : items.map((c) => c.label).join(", ");
     const billTransactions = [...allMemberBillSlips, { id: `btx_${Date.now()}`, memberId: member.id, amount: sum, date: getThaiTodayStr(), label: labelStr, slipUrl: uploadedSlipUrl, url: uploadedSlipUrl }];
-
     const allFourPaid = BILL_CATEGORIES.every((c) => Boolean(memberBills[member.id][c.key]));
     const stats = { ...(state.globalData?.stats || {}) };
     const uStat = getMemberStats(member.id);
@@ -1873,15 +1879,10 @@ function openHousePaySheet(memberId) {
     if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
     if (allFourPaid) uStat.fullBill = Math.max(1, uStat.fullBill || 0);
     stats[member.id] = uStat;
-
     playMicroSound("success"); spawnCelebration("confetti", 34); closeSheet();
     showIsland(`${member.name} จ่ายค่าบ้าน ${formatBaht(sum)} สำเร็จ!`, "🏠");
-    await Promise.all([
-      updateMonthField(state.monthKey, { memberBills, billTransactions, billSlips: billTransactions, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }),
-      updateGlobalField({ stats })
-    ]);
+    await Promise.all([updateMonthField(state.monthKey, { memberBills, billTransactions, billSlips: billTransactions, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
   });
-
   setMode("all");
 }
 
@@ -1890,38 +1891,19 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
   const member = getMemberById(memberId);
   const defaultAmt = suggestedAmount || Number(state.monthData?.weeklyTargetPerPerson) || 150;
   let uploadedSlipUrl = "";
-
   openSheet(
     `💎 โอนเข้ากองกลาง (สัปดาห์ที่ ${weekNum})`,
-    `<div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between">
-      <div><div class="text-xs font-bold t-accent">ยอดโอนเข้าบัญชี</div><div class="text-[10px] t-muted">บันทึกเข้าประวัติและอัปเดตสถานะอัตโนมัติ</div></div>
-      <input id="wfAmtInput" type="number" step="0.01" class="apple-sub rounded-xl px-2.5 py-1.5 text-lg font-black t-accent w-28 text-right outline-none" value="${defaultAmt}" />
-    </div>
-    <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5">
-      <div id="wfQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div>
-      <div class="min-w-0 flex-1 space-y-1">
-        <div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div>
-        <div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div>
-        <button id="wfCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลข</button>
-      </div>
-    </div>
-    <div class="space-y-2">
-      <label class="block text-[11px] font-bold t-muted">📎 แนบสลิปโอนเข้ากองกลาง:</label>
-      <input id="wfSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
-      <div id="wfOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
-      <img id="wfSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" />
-      <button id="wfConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนเข้ากองกลาง</button>
-    </div>`,
+    `<div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between"><div><div class="text-xs font-bold t-accent">ยอดโอนเข้าบัญชี</div><div class="text-[10px] t-muted">บันทึกเข้าประวัติและอัปเดตสถานะอัตโนมัติ</div></div><input id="wfAmtInput" type="number" step="0.01" class="apple-sub rounded-xl px-2.5 py-1.5 text-lg font-black t-accent w-28 text-right outline-none" value="${defaultAmt}" /></div>
+    <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5"><div id="wfQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div><div class="min-w-0 flex-1 space-y-1"><div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div><div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div><button id="wfCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลข</button></div></div>
+    <div class="space-y-2"><label class="block text-[11px] font-bold t-muted">📎 แนบสลิปโอนเข้ากองกลาง:</label><input id="wfSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" /><div id="wfOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div><img id="wfSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" /><button id="wfConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนเข้ากองกลาง</button></div>`,
     `ผู้โอน: ${member.emoji} ${member.name}`
   );
-
   const body = document.getElementById("sheetBody");
   const amtInput = body.querySelector("#wfAmtInput");
   const redrawQr = () => renderPromptPayQr(body.querySelector("#wfQrCanvas"), parseFloat(amtInput.value) || 0);
   setTimeout(redrawQr, 40);
   amtInput.addEventListener("input", redrawQr);
   body.querySelector("#wfCopyPpBtn").addEventListener("click", copyPromptPayId);
-
   body.querySelector("#wfSlipInput").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1935,33 +1917,21 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
     else { statusEl.textContent = "✅ อัปโหลดสลิปเรียบร้อย"; }
     try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
   });
-
   body.querySelector("#wfConfirmBtn").addEventListener("click", async () => {
     const amount = parseFloat(amtInput.value);
     if (!Number.isFinite(amount) || amount <= 0) return showIsland("กรุณากรอกยอดเงินให้ถูกต้อง", "⚠️");
     const fp = buildSlipFingerprint({ amount, dateStr: getThaiTodayStr(), note: `fund_${member.id}_w${weekNum}` });
     const existingHashes = state.monthData?.slipHashes || [];
-    if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
-      playMicroSound("alert"); triggerHaptic([35, 45, 35]);
-      return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫");
-    }
-
-    const fundDeposits = [...cleanList(state.monthData?.fundDeposits), {
-      id: `fd_${Date.now()}`, memberId: member.id, amount, date: getThaiTodayStr(),
-      note: `สมทบกองกลาง สัปดาห์ ${weekNum}`, purpose: "general", slipUrl: uploadedSlipUrl, url: uploadedSlipUrl
-    }];
+    if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) { playMicroSound("alert"); triggerHaptic([35, 45, 35]); return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫"); }
+    const fundDeposits = [...cleanList(state.monthData?.fundDeposits), { id: `fd_${Date.now()}`, memberId: member.id, amount, date: getThaiTodayStr(), note: `สมทบกองกลาง สัปดาห์ ${weekNum}`, purpose: "general", slipUrl: uploadedSlipUrl, url: uploadedSlipUrl }];
     const stats = { ...(state.globalData?.stats || {}) };
     const uStat = getMemberStats(member.id);
     uStat.fastPay = (uStat.fastPay || 0) + 1;
     if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
     stats[member.id] = uStat;
-
     playMicroSound("success"); spawnCelebration("confetti", 30); closeSheet();
     showIsland(`${member.name} โอนเข้ากองกลาง +${formatBaht(amount)} แล้ว!`, "💎");
-    await Promise.all([
-      updateMonthField(state.monthKey, { fundDeposits, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }),
-      updateGlobalField({ stats })
-    ]);
+    await Promise.all([updateMonthField(state.monthKey, { fundDeposits, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
   });
 }
 
@@ -1970,26 +1940,14 @@ function openSettlementPaySheet(fromId, toId, amount) {
   const fromM = getMemberById(fromId);
   const toM = getMemberById(toId);
   let uploadedSlipUrl = "";
-
   openSheet(
     "⚖️ โอนเคลียร์ยอด & แนบสลิป",
-    `<div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between">
-      <div><div class="text-xs font-bold t-main">${fromM.emoji} ${fromM.name} ➔ ${toM.emoji} ${toM.name}</div><div class="text-[10px] t-muted">ยอดโอนคืนสำรองจ่าย</div></div>
-      <div class="text-xl font-black t-warning">${formatBaht(amount)}</div>
-    </div>
-    <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5">
-      <div id="stQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div>
-      <div class="min-w-0 flex-1 space-y-1">
-        <div class="text-xs font-bold t-main">📱 PromptPay QR</div>
-        <div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div>
-        <button id="stCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลข</button>
-      </div>
-    </div>
+    `<div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between"><div><div class="text-xs font-bold t-main">${fromM.emoji} ${fromM.name} ➔ ${toM.emoji} ${toM.name}</div><div class="text-[10px] t-muted">ยอดโอนคืนสำรองจ่าย</div></div><div class="text-xl font-black t-warning">${formatBaht(amount)}</div></div>
+    <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5"><div id="stQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div><div class="min-w-0 flex-1 space-y-1"><div class="text-xs font-bold t-main">📱 PromptPay QR</div><div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div><button id="stCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลข</button></div></div>
     <input id="stSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
     <img id="stSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" />
     <button id="stConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนคืนแล้ว</button>`
   );
-
   const body = document.getElementById("sheetBody");
   setTimeout(() => renderPromptPayQr(body.querySelector("#stQrCanvas"), amount), 40);
   body.querySelector("#stCopyPpBtn").addEventListener("click", copyPromptPayId);
@@ -2002,10 +1960,7 @@ function openSettlementPaySheet(fromId, toId, amount) {
     try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
   });
   body.querySelector("#stConfirmBtn").addEventListener("click", async () => {
-    const settlements = [...cleanList(state.monthData?.settlements), {
-      id: `st_${Date.now()}`, fromId, toId, fromLabel: fromM.name, toLabel: toM.name,
-      note: `${fromM.name} โอนคืนให้ ${toM.name}`, amount, date: getThaiTodayStr(), slipUrl: uploadedSlipUrl, url: uploadedSlipUrl
-    }];
+    const settlements = [...cleanList(state.monthData?.settlements), { id: `st_${Date.now()}`, fromId, toId, fromLabel: fromM.name, toLabel: toM.name, note: `${fromM.name} โอนคืนให้ ${toM.name}`, amount, date: getThaiTodayStr(), slipUrl: uploadedSlipUrl, url: uploadedSlipUrl }];
     const tasks = [updateMonthField(state.monthKey, { settlements })];
     if (uploadedSlipUrl) {
       const stats = { ...(state.globalData?.stats || {}) };
@@ -2020,14 +1975,10 @@ function openSettlementPaySheet(fromId, toId, amount) {
   });
 }
 
-// ==========================================================================
-// 11. FIREBASE MUTATIONS, COSMETIC STUDIO & OTHER SHEETS
-// ==========================================================================
 async function adjustWeeklyRate(delta) {
   const cur = Number(state.monthData?.weeklyTargetPerPerson) || 150;
   const next = Math.max(50, cur + delta);
-  playMicroSound("tap");
-  showIsland(`ปรับเป้ากองกลางเป็น ${next} ฿/สัปดาห์`, "📅");
+  playMicroSound("tap"); showIsland(`ปรับเป้ากองกลางเป็น ${next} ฿/สัปดาห์`, "📅");
   await updateMonthField(state.monthKey, { weeklyTargetPerPerson: next });
 }
 
@@ -2054,8 +2005,7 @@ async function advanceRoutineQueue(routineId) {
   const r = routines[idx];
   const qLen = Math.max(1, (r.queue || MEMBERS.map((m) => m.id)).length);
   routines[idx] = { ...r, currentIndex: ((Number(r.currentIndex) || 0) + 1) % qLen, doneThisWeek: false };
-  playMicroSound("tap");
-  showIsland(`วนคิว "${r.title}" ไปคนถัดไปแล้ว`, "🔄");
+  playMicroSound("tap"); showIsland(`วนคิว "${r.title}" ไปคนถัดไปแล้ว`, "🔄");
   await updateGlobalField({ routines });
 }
 
@@ -2073,90 +2023,23 @@ function openCosmeticSheet() {
 
   openSheet(
     "🎨 Cosmetic Studio",
-    `<div class="seg-2">
-      <div class="seg-2-pill" style="transform: translateX(${mode === "light" ? "0%" : "100%"});"></div>
-      <button type="button" data-set-mode="light" class="seg-btn" style="color:${mode === "light" ? "var(--accent-text)" : "var(--text-sub)"};">☀️ โหมดสว่าง</button>
-      <button type="button" data-set-mode="dark" class="seg-btn" style="color:${mode === "dark" ? "var(--accent-text)" : "var(--text-sub)"};">🌙 โหมดมืด</button>
-    </div>
+    `<div class="seg-2"><div class="seg-2-pill" style="transform: translateX(${mode === "light" ? "0%" : "100%"});"></div><button type="button" data-set-mode="light" class="seg-btn" style="color:${mode === "light" ? "var(--accent-text)" : "var(--text-sub)"};">☀️ โหมดสว่าง</button><button type="button" data-set-mode="dark" class="seg-btn" style="color:${mode === "dark" ? "var(--accent-text)" : "var(--text-sub)"};">🌙 โหมดมืด</button></div>
     <div class="text-xs font-extrabold t-main pt-2">🪩 พื้นผิวการ์ด (ปลดล็อกตามความ Rare)</div>
-    <div class="grid grid-cols-2 gap-2">
-      ${SURFACE_OPTIONS.map((s) => {
-        const unlocked = isCosmeticUnlocked(s.reqAch);
-        const active = unlocked && prefs.surface === s.id;
-        return `<button type="button" data-pick-surface="${s.id}" class="apple-sub p-2.5 rounded-2xl text-left border-2 ${unlocked ? "" : "opacity-55"}" style="border-color:${active ? "var(--accent)" : "var(--card-border)"};">
-          <div class="flex justify-between items-center gap-1"><span>${s.icon}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="${RARITY_STYLES[s.rarity]}">${s.rarity}</span></div>
-          <div class="text-xs font-bold t-main mt-1">${unlocked ? "" : "🔒 "}${s.name}</div>
-          <div class="text-[10px] t-muted leading-snug">${unlocked ? (active ? "✓ กำลังใช้งาน" : s.desc) : `เงื่อนไข: ${getAchTitle(s.reqAch)}`}</div>
-        </button>`;
-      }).join("")}
-    </div>
+    <div class="grid grid-cols-2 gap-2">${SURFACE_OPTIONS.map((s) => { const unlocked = isCosmeticUnlocked(s.reqAch); const active = unlocked && prefs.surface === s.id; return `<button type="button" data-pick-surface="${s.id}" class="apple-sub p-2.5 rounded-2xl text-left border-2 ${unlocked ? "" : "opacity-55"}" style="border-color:${active ? "var(--accent)" : "var(--card-border)"};"><div class="flex justify-between items-center gap-1"><span>${s.icon}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="${RARITY_STYLES[s.rarity]}">${s.rarity}</span></div><div class="text-xs font-bold t-main mt-1">${unlocked ? "" : "🔒 "}${s.name}</div><div class="text-[10px] t-muted leading-snug">${unlocked ? (active ? "✓ กำลังใช้งาน" : s.desc) : `เงื่อนไข: ${getAchTitle(s.reqAch)}`}</div></button>`; }).join("")}</div>
     <div class="text-xs font-extrabold t-main pt-2">✨ Shader &amp; Overlay FX (ล็อกทั้งหมด)</div>
-    <div class="grid grid-cols-2 gap-2">
-      ${SHADER_FX_LIST.map((fx) => {
-        const unlocked = isCosmeticUnlocked(fx.reqAch);
-        const on = unlocked && Boolean(prefs.fx?.[fx.key]);
-        return `<button type="button" data-toggle-fx="${fx.key}" class="apple-sub p-2.5 rounded-2xl text-left border-2 ${unlocked ? "" : "opacity-55"}" style="border-color:${on ? "var(--accent)" : "var(--card-border)"};">
-          <div class="flex justify-between items-center gap-1"><span>${fx.icon}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="${RARITY_STYLES[fx.rarity]}">${on ? "ON" : unlocked ? fx.rarity : "🔒 " + fx.rarity}</span></div>
-          <div class="text-xs font-bold t-main mt-1">${fx.name}</div>
-          <div class="text-[10px] t-muted leading-snug">${unlocked ? fx.desc : `เงื่อนไข: ${getAchTitle(fx.reqAch)}`}</div>
-        </button>`;
-      }).join("")}
-    </div>
+    <div class="grid grid-cols-2 gap-2">${SHADER_FX_LIST.map((fx) => { const unlocked = isCosmeticUnlocked(fx.reqAch); const on = unlocked && Boolean(prefs.fx?.[fx.key]); return `<button type="button" data-toggle-fx="${fx.key}" class="apple-sub p-2.5 rounded-2xl text-left border-2 ${unlocked ? "" : "opacity-55"}" style="border-color:${on ? "var(--accent)" : "var(--card-border)"};"><div class="flex justify-between items-center gap-1"><span>${fx.icon}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="${RARITY_STYLES[fx.rarity]}">${on ? "ON" : unlocked ? fx.rarity : "🔒 " + fx.rarity}</span></div><div class="text-xs font-bold t-main mt-1">${fx.name}</div><div class="text-[10px] t-muted leading-snug">${unlocked ? fx.desc : `เงื่อนไข: ${getAchTitle(fx.reqAch)}`}</div></button>`; }).join("")}</div>
     <div class="text-xs font-extrabold t-main pt-2">🖼️ กรอบอวตารเรืองแสง</div>
-    <div class="flex flex-wrap gap-2">
-      ${AVATAR_FRAMES.map((f) => {
-        const unlocked = isCosmeticUnlocked(f.reqAch);
-        const active = unlocked && prefs.avatarFrame === f.id;
-        return `<button type="button" data-pick-frame="${f.id}" class="px-3 py-1.5 rounded-full text-xs font-bold ${active ? "btn-accent" : "apple-sub t-main"} ${unlocked ? "" : "opacity-55"}">${unlocked ? "" : "🔒 "}${f.name}</button>`;
-      }).join("")}
-    </div>
-    ${tiers.map((tier) => {
-      const list = THEMES.filter((t) => t.tier === tier.key);
-      return `<div class="pt-2 space-y-2">
-        <div class="flex items-center justify-between gap-2"><div class="text-xs font-extrabold t-main">${tier.label}</div><span class="text-[9px] font-bold px-2 py-0.5 rounded-full" style="${RARITY_STYLES[tier.rarity]}">${tier.rarity}</span></div>
-        <div class="grid grid-cols-2 gap-2">
-          ${list.map((t) => {
-            const p = t[mode];
-            const unlocked = isThemeUnlocked(t);
-            const active = unlocked && prefs.theme === t.id;
-            return `<button type="button" data-pick-theme="${t.id}" class="apple-sub p-2 rounded-2xl text-left space-y-1 border-2 ${unlocked ? "" : "opacity-60"}" style="border-color:${active ? "var(--accent)" : "var(--card-border)"};">
-              <div class="h-8 rounded-xl flex items-center justify-between px-2" style="background: linear-gradient(135deg, ${p.preview[0]}, ${p.preview[1]});">
-                <span>${unlocked ? t.icon : "🔒"}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-black/50 text-white">${mode === "light" ? "Light" : "Dark"}</span>
-              </div>
-              <div class="text-xs font-bold t-main truncate">${t.name}</div>
-              <div class="text-[9px] leading-tight ${unlocked ? "t-success font-bold" : "t-muted"}">${unlocked ? (active ? "✓ กำลังใช้งาน" : "ปลดล็อกแล้ว") : `🎯 ${t.missionText}`}</div>
-            </button>`;
-          }).join("")}
-        </div>
-      </div>`;
-    }).join("")}`,
+    <div class="flex flex-wrap gap-2">${AVATAR_FRAMES.map((f) => { const unlocked = isCosmeticUnlocked(f.reqAch); const active = unlocked && prefs.avatarFrame === f.id; return `<button type="button" data-pick-frame="${f.id}" class="px-3 py-1.5 rounded-full text-xs font-bold ${active ? "btn-accent" : "apple-sub t-main"} ${unlocked ? "" : "opacity-55"}">${unlocked ? "" : "🔒 "}${f.name}</button>`; }).join("")}</div>
+    ${tiers.map((tier) => { const list = THEMES.filter((t) => t.tier === tier.key); return `<div class="pt-2 space-y-2"><div class="flex items-center justify-between gap-2"><div class="text-xs font-extrabold t-main">${tier.label}</div><span class="text-[9px] font-bold px-2 py-0.5 rounded-full" style="${RARITY_STYLES[tier.rarity]}">${tier.rarity}</span></div><div class="grid grid-cols-2 gap-2">${list.map((t) => { const p = t[mode]; const unlocked = isThemeUnlocked(t); const active = unlocked && prefs.theme === t.id; return `<button type="button" data-pick-theme="${t.id}" class="apple-sub p-2 rounded-2xl text-left space-y-1 border-2 ${unlocked ? "" : "opacity-60"}" style="border-color:${active ? "var(--accent)" : "var(--card-border)"};"><div class="h-8 rounded-xl flex items-center justify-between px-2" style="background: linear-gradient(135deg, ${p.preview[0]}, ${p.preview[1]});"><span>${unlocked ? t.icon : "🔒"}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-black/50 text-white">${mode === "light" ? "Light" : "Dark"}</span></div><div class="text-xs font-bold t-main truncate">${t.name}</div><div class="text-[9px] leading-tight ${unlocked ? "t-success font-bold" : "t-muted"}">${unlocked ? (active ? "✓ กำลังใช้งาน" : "ปลดล็อกแล้ว") : `🎯 ${t.missionText}`}</div></button>`; }).join("")}</div></div>`; }).join("")}`,
     `บันทึกแยกเฉพาะของ ${getActiveMember().name}`
   );
 
   const body = document.getElementById("sheetBody");
-  body.querySelectorAll("[data-set-mode]").forEach((b) => b.addEventListener("click", () => {
-    const p = getUserPrefs(); p.mode = b.getAttribute("data-set-mode"); saveUserPrefs(p); applyAppearance(); openCosmeticSheet();
-  }));
-  body.querySelectorAll("[data-pick-surface]").forEach((b) => b.addEventListener("click", () => {
-    const sObj = SURFACE_OPTIONS.find((x) => x.id === b.getAttribute("data-pick-surface"));
-    if (!sObj || !isCosmeticUnlocked(sObj.reqAch)) { playMicroSound("alert"); return showIsland(`ปลดล็อก ${sObj?.name} เมื่อทำ "${getAchTitle(sObj?.reqAch)}" สำเร็จ`, "🔒"); }
-    const p = getUserPrefs(); p.surface = sObj.id; saveUserPrefs(p); playMicroSound("tap"); applyAppearance(); openCosmeticSheet();
-  }));
-  body.querySelectorAll("[data-toggle-fx]").forEach((b) => b.addEventListener("click", () => {
-    const fxObj = SHADER_FX_LIST.find((x) => x.key === b.getAttribute("data-toggle-fx"));
-    if (!fxObj || !isCosmeticUnlocked(fxObj.reqAch)) { playMicroSound("alert"); return showIsland(`ปลดล็อก ${fxObj?.name} เมื่อทำ "${getAchTitle(fxObj?.reqAch)}" สำเร็จ`, "🔒"); }
-    const p = getUserPrefs(); p.fx = p.fx || {}; p.fx[fxObj.key] = !p.fx[fxObj.key]; saveUserPrefs(p); playMicroSound("tap"); applyAppearance(); openCosmeticSheet();
-  }));
-  body.querySelectorAll("[data-pick-frame]").forEach((b) => b.addEventListener("click", () => {
-    const fObj = AVATAR_FRAMES.find((x) => x.id === b.getAttribute("data-pick-frame"));
-    if (!fObj || !isCosmeticUnlocked(fObj.reqAch)) { playMicroSound("alert"); return showIsland(`ปลดล็อกกรอบนี้เมื่อทำ "${getAchTitle(fObj?.reqAch)}" สำเร็จ`, "🔒"); }
-    const p = getUserPrefs(); p.avatarFrame = fObj.id; saveUserPrefs(p); playMicroSound("tap"); applyAppearance(); openCosmeticSheet();
-  }));
-  body.querySelectorAll("[data-pick-theme]").forEach((b) => b.addEventListener("click", () => {
-    const tObj = THEMES.find((x) => x.id === b.getAttribute("data-pick-theme"));
-    if (!tObj || !isThemeUnlocked(tObj)) { playMicroSound("alert"); return showIsland(`ภารกิจปลดล็อก ${tObj?.name}: ${tObj?.missionText}`, "🔒"); }
-    const p = getUserPrefs(); p.theme = tObj.id; saveUserPrefs(p); playMicroSound("unlock"); applyAppearance(); openCosmeticSheet();
-  }));
+  body.querySelectorAll("[data-set-mode]").forEach((b) => b.addEventListener("click", () => { const p = getUserPrefs(); p.mode = b.getAttribute("data-set-mode"); saveUserPrefs(p); applyAppearance(); openCosmeticSheet(); }));
+  body.querySelectorAll("[data-pick-surface]").forEach((b) => b.addEventListener("click", () => { const sObj = SURFACE_OPTIONS.find((x) => x.id === b.getAttribute("data-pick-surface")); if (!sObj || !isCosmeticUnlocked(sObj.reqAch)) { playMicroSound("alert"); return showIsland(`ปลดล็อก ${sObj?.name} เมื่อทำ "${getAchTitle(sObj?.reqAch)}" สำเร็จ`, "🔒"); } const p = getUserPrefs(); p.surface = sObj.id; saveUserPrefs(p); playMicroSound("tap"); applyAppearance(); openCosmeticSheet(); }));
+  body.querySelectorAll("[data-toggle-fx]").forEach((b) => b.addEventListener("click", () => { const fxObj = SHADER_FX_LIST.find((x) => x.key === b.getAttribute("data-toggle-fx")); if (!fxObj || !isCosmeticUnlocked(fxObj.reqAch)) { playMicroSound("alert"); return showIsland(`ปลดล็อก ${fxObj?.name} เมื่อทำ "${getAchTitle(fxObj?.reqAch)}" สำเร็จ`, "🔒"); } const p = getUserPrefs(); p.fx = p.fx || {}; p.fx[fxObj.key] = !p.fx[fxObj.key]; saveUserPrefs(p); playMicroSound("tap"); applyAppearance(); openCosmeticSheet(); }));
+  body.querySelectorAll("[data-pick-frame]").forEach((b) => b.addEventListener("click", () => { const fObj = AVATAR_FRAMES.find((x) => x.id === b.getAttribute("data-pick-frame")); if (!fObj || !isCosmeticUnlocked(fObj.reqAch)) { playMicroSound("alert"); return showIsland(`ปลดล็อกกรอบนี้เมื่อทำ "${getAchTitle(fObj?.reqAch)}" สำเร็จ`, "🔒"); } const p = getUserPrefs(); p.avatarFrame = fObj.id; saveUserPrefs(p); playMicroSound("tap"); applyAppearance(); openCosmeticSheet(); }));
+  body.querySelectorAll("[data-pick-theme]").forEach((b) => b.addEventListener("click", () => { const tObj = THEMES.find((x) => x.id === b.getAttribute("data-pick-theme")); if (!tObj || !isThemeUnlocked(tObj)) { playMicroSound("alert"); return showIsland(`ภารกิจปลดล็อก ${tObj?.name}: ${tObj?.missionText}`, "🔒"); } const p = getUserPrefs(); p.theme = tObj.id; saveUserPrefs(p); playMicroSound("unlock"); applyAppearance(); openCosmeticSheet(); }));
 }
 
 function openDutySettingsSheet() {
@@ -2164,59 +2047,14 @@ function openDutySettingsSheet() {
   const routines = state.globalData?.routines || [];
   openSheet(
     "⚙️ ตั้งค่าเวร & กิจวัตรประจำบ้าน",
-    `<div class="flex gap-2">
-      <input id="newRoutineIcon" class="apple-sub rounded-xl px-2 py-2 text-center w-14 t-main outline-none" value="🧹" />
-      <input id="newRoutineTitle" class="apple-sub rounded-xl px-3 py-2 text-xs t-main flex-1 outline-none" placeholder="ชื่อเวร เช่น ล้างห้องน้ำ / ซื้อน้ำดื่ม" />
-    </div>
-    <div class="flex gap-2">
-      <select id="newRoutineDay" class="apple-sub rounded-xl px-3 py-2 text-xs t-main flex-1 outline-none" style="background: var(--card-solid);">
-        ${DAY_FULL_TH.map((d, i) => `<option value="${i}">ทุก${d}</option>`).join("")}
-      </select>
-      <button id="saveNewRoutineBtn" type="button" class="btn-accent px-4 py-2 rounded-xl text-xs font-bold">+ เพิ่มเวร</button>
-    </div>
-    <div class="space-y-2 pt-2">
-      ${routines.map((r, rIdx) => {
-        const qMembers = (r.queue || MEMBERS.map((m) => m.id)).map((id) => MEMBERS.find((m) => m.id === id)).filter(Boolean);
-        return `<div class="apple-sub rounded-2xl p-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <div><div class="text-xs font-bold t-main">${r.icon || "📌"} ${r.title}</div><div class="text-[10px] t-muted">ทุก${DAY_FULL_TH[r.dayOfWeek] || "-"}</div></div>
-            <button type="button" data-del-routine="${rIdx}" class="apple-sub px-2.5 py-1 rounded-xl text-[11px] font-bold t-danger">ลบ</button>
-          </div>
-          <div class="flex flex-wrap gap-1.5">
-            ${qMembers.map((m, qIdx) => `<span class="px-2 py-1 rounded-full text-[10px] font-bold ${qIdx === (r.currentIndex % qMembers.length) ? "btn-accent" : "apple-sub t-main"}">
-              ${qIdx + 1}. ${m.emoji} ${m.name}
-              ${qIdx > 0 ? `<button type="button" data-move-q="${rIdx}:${qIdx}:up" class="ml-1">▲</button>` : ""}
-              ${qIdx < qMembers.length - 1 ? `<button type="button" data-move-q="${rIdx}:${qIdx}:down" class="ml-1">▼</button>` : ""}
-            </span>`).join("")}
-          </div>
-        </div>`;
-      }).join("")}
-    </div>`
+    `<div class="flex gap-2"><input id="newRoutineIcon" class="apple-sub rounded-xl px-2 py-2 text-center w-14 t-main outline-none" value="🧹" /><input id="newRoutineTitle" class="apple-sub rounded-xl px-3 py-2 text-xs t-main flex-1 outline-none" placeholder="ชื่อเวร เช่น ล้างห้องน้ำ / ซื้อน้ำดื่ม" /></div>
+    <div class="flex gap-2"><select id="newRoutineDay" class="apple-sub rounded-xl px-3 py-2 text-xs t-main flex-1 outline-none" style="background: var(--card-solid);">${DAY_FULL_TH.map((d, i) => `<option value="${i}">ทุก${d}</option>`).join("")}</select><button id="saveNewRoutineBtn" type="button" class="btn-accent px-4 py-2 rounded-xl text-xs font-bold">+ เพิ่มเวร</button></div>
+    <div class="space-y-2 pt-2">${routines.map((r, rIdx) => { const qMembers = (r.queue || MEMBERS.map((m) => m.id)).map((id) => MEMBERS.find((m) => m.id === id)).filter(Boolean); return `<div class="apple-sub rounded-2xl p-3 space-y-2"><div class="flex items-center justify-between"><div><div class="text-xs font-bold t-main">${r.icon || "📌"} ${r.title}</div><div class="text-[10px] t-muted">ทุก${DAY_FULL_TH[r.dayOfWeek] || "-"}</div></div><button type="button" data-del-routine="${rIdx}" class="apple-sub px-2.5 py-1 rounded-xl text-[11px] font-bold t-danger">ลบ</button></div><div class="flex flex-wrap gap-1.5">${qMembers.map((m, qIdx) => `<span class="px-2 py-1 rounded-full text-[10px] font-bold ${qIdx === (r.currentIndex % qMembers.length) ? "btn-accent" : "apple-sub t-main"}">${qIdx + 1}. ${m.emoji} ${m.name}${qIdx > 0 ? `<button type="button" data-move-q="${rIdx}:${qIdx}:up" class="ml-1">▲</button>` : ""}${qIdx < qMembers.length - 1 ? `<button type="button" data-move-q="${rIdx}:${qIdx}:down" class="ml-1">▼</button>` : ""}</span>`).join("")}</div></div>`; }).join("")}</div>`
   );
-
   const body = document.getElementById("sheetBody");
-  body.querySelector("#saveNewRoutineBtn")?.addEventListener("click", async () => {
-    const title = body.querySelector("#newRoutineTitle").value.trim();
-    if (!title) return showIsland("กรุณาใส่ชื่อเวรก่อนครับ", "⚠️");
-    const next = [...(state.globalData?.routines || []), {
-      id: `r_${Date.now()}`, title, icon: body.querySelector("#newRoutineIcon").value.trim() || "📌",
-      dayOfWeek: Number(body.querySelector("#newRoutineDay").value) || 0, queue: MEMBERS.map((m) => m.id), currentIndex: 0, doneThisWeek: false
-    }];
-    playMicroSound("success"); await updateGlobalField({ routines: next }); openDutySettingsSheet();
-  });
-  body.querySelectorAll("[data-move-q]").forEach((btn) => btn.addEventListener("click", async () => {
-    const [rIdx, qIdx, dir] = btn.getAttribute("data-move-q").split(":");
-    const next = structuredClone(state.globalData?.routines || []);
-    const q = next[Number(rIdx)]?.queue || [];
-    const swap = dir === "up" ? Number(qIdx) - 1 : Number(qIdx) + 1;
-    if (swap < 0 || swap >= q.length) return;
-    [q[Number(qIdx)], q[swap]] = [q[swap], q[Number(qIdx)]];
-    playMicroSound("tap"); await updateGlobalField({ routines: next }); openDutySettingsSheet();
-  }));
-  body.querySelectorAll("[data-del-routine]").forEach((btn) => btn.addEventListener("click", async () => {
-    const idx = Number(btn.getAttribute("data-del-routine"));
-    playMicroSound("alert"); await updateGlobalField({ routines: (state.globalData?.routines || []).filter((_, i) => i !== idx) }); openDutySettingsSheet();
-  }));
+  body.querySelector("#saveNewRoutineBtn")?.addEventListener("click", async () => { const title = body.querySelector("#newRoutineTitle").value.trim(); if (!title) return showIsland("กรุณาใส่ชื่อเวรก่อนครับ", "⚠️"); const next = [...(state.globalData?.routines || []), { id: `r_${Date.now()}`, title, icon: body.querySelector("#newRoutineIcon").value.trim() || "📌", dayOfWeek: Number(body.querySelector("#newRoutineDay").value) || 0, queue: MEMBERS.map((m) => m.id), currentIndex: 0, doneThisWeek: false }]; playMicroSound("success"); await updateGlobalField({ routines: next }); openDutySettingsSheet(); });
+  body.querySelectorAll("[data-move-q]").forEach((btn) => btn.addEventListener("click", async () => { const [rIdx, qIdx, dir] = btn.getAttribute("data-move-q").split(":"); const next = structuredClone(state.globalData?.routines || []); const q = next[Number(rIdx)]?.queue || []; const swap = dir === "up" ? Number(qIdx) - 1 : Number(qIdx) + 1; if (swap < 0 || swap >= q.length) return; [q[Number(qIdx)], q[swap]] = [q[swap], q[Number(qIdx)]]; playMicroSound("tap"); await updateGlobalField({ routines: next }); openDutySettingsSheet(); }));
+  body.querySelectorAll("[data-del-routine]").forEach((btn) => btn.addEventListener("click", async () => { const idx = Number(btn.getAttribute("data-del-routine")); playMicroSound("alert"); await updateGlobalField({ routines: (state.globalData?.routines || []).filter((_, i) => i !== idx) }); openDutySettingsSheet(); }));
 }
 
 function openSlipOcrSheet() {
@@ -2232,10 +2070,8 @@ function openSlipOcrSheet() {
     <input id="advDateInput" type="text" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" value="${getThaiTodayStr()}" />
     <button id="saveAdvanceWithSlipBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold">บันทึกยอดสำรองจ่าย ✓</button>`
   );
-
   const body = document.getElementById("sheetBody");
   let uploadedSlipUrl = "";
-
   body.querySelector("#slipFileInput")?.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -2251,7 +2087,6 @@ function openSlipOcrSheet() {
     else { statusEl.textContent = "อ่านยอดอัตโนมัติไม่ชัด สามารถกรอกยอดเองได้เลย"; }
     try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
   });
-
   body.querySelector("#saveAdvanceWithSlipBtn")?.addEventListener("click", async () => {
     const title = body.querySelector("#advTitleInput").value.trim() || "สำรองจ่ายทั่วไป";
     const amount = parseFloat(body.querySelector("#advAmountInput").value);
@@ -2259,20 +2094,13 @@ function openSlipOcrSheet() {
     if (!Number.isFinite(amount) || amount <= 0) return showIsland("กรุณากรอกยอดเงินให้ถูกต้องครับ", "⚠️");
     const fp = buildSlipFingerprint({ amount, dateStr, note: title });
     const existingHashes = state.monthData?.slipHashes || [];
-    if (isDuplicateSlip(existingHashes, fp)) {
-      playMicroSound("alert"); triggerHaptic([30, 40, 30]);
-      return showIsland("ตรวจพบสลิปหรือรายการซ้ำในเดือนนี้!", "🚫");
-    }
-
-    const advances = [...cleanList(state.monthData?.advances), {
-      id: `adv_${Date.now()}`, payerId: state.currentUserId, title, amount, date: dateStr, slipUrl: uploadedSlipUrl, url: uploadedSlipUrl, splitWith: MEMBERS.map((m) => m.id)
-    }];
+    if (isDuplicateSlip(existingHashes, fp)) { playMicroSound("alert"); triggerHaptic([30, 40, 30]); return showIsland("ตรวจพบสลิปหรือรายการซ้ำในเดือนนี้!", "🚫"); }
+    const advances = [...cleanList(state.monthData?.advances), { id: `adv_${Date.now()}`, payerId: state.currentUserId, title, amount, date: dateStr, slipUrl: uploadedSlipUrl, url: uploadedSlipUrl, splitWith: MEMBERS.map((m) => m.id) }];
     const stats = { ...(state.globalData?.stats || {}) };
     const uStat = getMemberStats(state.currentUserId);
     uStat.advanceCount = (uStat.advanceCount || 0) + 1;
     if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
     stats[state.currentUserId] = uStat;
-
     playMicroSound("success"); spawnCelebration("confetti", 30); closeSheet();
     showIsland(`บันทึกสำรองจ่าย ${formatBaht(amount)} แล้ว`, "🧾");
     await Promise.all([updateMonthField(state.monthKey, { advances, slipHashes: [...existingHashes, fp] }), updateGlobalField({ stats })]);
@@ -2284,11 +2112,7 @@ function openEditBillsSheet() {
   const b = state.monthData?.bills || {};
   openSheet(
     "✏️ ตั้งยอดบิลประจำเดือน",
-    `${BILL_CATEGORIES.map((c) => `
-      <div>
-        <label class="text-[11px] t-muted">${c.label} (บาท)</label>
-        <input id="billInput_${c.key}" type="number" step="0.01" class="w-full apple-sub rounded-xl px-3 py-2 text-sm t-main outline-none mt-1" value="${Number(b[c.key]) || 0}" />
-      </div>`).join("")}
+    `${BILL_CATEGORIES.map((c) => `<div><label class="text-[11px] t-muted">${c.label} (บาท)</label><input id="billInput_${c.key}" type="number" step="0.01" class="w-full apple-sub rounded-xl px-3 py-2 text-sm t-main outline-none mt-1" value="${Number(b[c.key]) || 0}" /></div>`).join("")}
     <button id="saveBillsBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold mt-2">บันทึกยอดบิล ✓</button>`
   );
   document.getElementById("saveBillsBtn")?.addEventListener("click", async () => {
@@ -2304,46 +2128,26 @@ function openAchievementsSheet() {
   const stats = getMemberStats();
   const unlocked = getUnlockedAchievementIds();
   const subCount = ACHIEVEMENTS.filter((a) => !a.isMeta && unlocked.includes(a.id)).length;
-
   openSheet(
     "🏆 ความสำเร็จ & รางวัลปลดล็อก Cosmetic",
     ACHIEVEMENTS.map((a) => {
       const done = unlocked.includes(a.id);
       const [cur, target] = a.progress(stats, subCount);
       const pct = Math.min(100, Math.round((cur / Math.max(1, target)) * 100));
-      return `
-        <div class="apple-sub rounded-2xl p-3 space-y-2 border" style="border-color:${done ? "var(--success)" : "var(--card-border)"};">
-          <div class="flex items-start justify-between gap-2">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <span class="w-9 h-9 rounded-xl flex items-center justify-center text-lg flex-shrink-0" style="background:var(--accent-soft);">${done ? a.icon : "🔒"}</span>
-              <div class="min-w-0">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-xs font-bold t-main">${a.title}</span>
-                  <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="${RARITY_STYLES[a.rarity]}">${a.rarity}</span>
-                </div>
-                <div class="text-[10px] t-muted mt-0.5">${a.desc}</div>
-              </div>
-            </div>
-            <span class="text-[11px] font-extrabold flex-shrink-0 ${done ? "t-success" : "t-accent"}">${cur}/${target}</span>
-          </div>
-          <div class="w-full h-1.5 rounded-full overflow-hidden" style="background: var(--track-bg);">
-            <div class="h-full rounded-full transition-all duration-500" style="width:${pct}%; background:${done ? "var(--success)" : "linear-gradient(90deg, var(--accent), var(--accent-2))"};"></div>
-          </div>
-          <div class="text-[10px] font-semibold t-accent">🎁 รางวัล: ${a.reward}</div>
-        </div>`;
+      return `<div class="apple-sub rounded-2xl p-3 space-y-2 border" style="border-color:${done ? "var(--success)" : "var(--card-border)"};"><div class="flex items-start justify-between gap-2"><div class="flex items-center gap-2.5 min-w-0"><span class="w-9 h-9 rounded-xl flex items-center justify-center text-lg flex-shrink-0" style="background:var(--accent-soft);">${done ? a.icon : "🔒"}</span><div class="min-w-0"><div class="flex items-center gap-1.5 flex-wrap"><span class="text-xs font-bold t-main">${a.title}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="${RARITY_STYLES[a.rarity]}">${a.rarity}</span></div><div class="text-[10px] t-muted mt-0.5">${a.desc}</div></div></div><span class="text-[11px] font-extrabold flex-shrink-0 ${done ? "t-success" : "t-accent"}">${cur}/${target}</span></div><div class="w-full h-1.5 rounded-full overflow-hidden" style="background: var(--track-bg);"><div class="h-full rounded-full transition-all duration-500" style="width:${pct}%; background:${done ? "var(--success)" : "linear-gradient(90deg, var(--accent), var(--accent-2))"};"></div></div><div class="text-[10px] font-semibold t-accent">🎁 รางวัล: ${a.reward}</div></div>`;
     }).join(""),
     `ปลดล็อกแล้ว ${unlocked.length} / ${ACHIEVEMENTS.length} รางวัล • สลิปสะสม ${stats.totalSlips} ใบ`
   );
 }
 
 // ==========================================================================
-// 12. SPOTLIGHT TOUR, NAVIGATION & BOOTSTRAP
+// 10. SPOTLIGHT TOUR, NAVIGATION & BOOTSTRAP
 // ==========================================================================
 const TOUR_STEPS = [
   { target: "#btnMemberPill", title: "👤 สลับตัวตนสมาชิก", desc: "แตะที่นี่เพื่อเปลี่ยนชื่อ ระบบจะจำตัวตนและธีมแยกเฉพาะเครื่องนี้" },
   { target: "#btnQuickSurface", title: "💧 สลับพื้นผิวทันใจ", desc: "สลับพื้นผิวที่ปลดล็อกแล้วได้ทันที" },
   { target: "#btnThemes", title: "🎨 Cosmetic Studio", desc: "แต่ละธีมย่อยมีภารกิจปลดล็อกเฉพาะตัว พร้อม Surface & FX ตามความ Rare" },
-  { target: "#bottomDock", title: "📱 แถบเมนูลอย 5 แท็บ", desc: "สลับดูหน้าหลัก บิลบ้าน กองกลาง ปั๊มน้ำมัน และตั้งค่าได้สะดวก" }
+  { target: "#bottomDock", title: "📱 แถบเมนูลอย 6 แท็บ", desc: "ครบทั้งหน้าหลัก บิลบ้าน กองกลาง น้ำมัน บัญชีจริง (Krungthai NEXT) และตั้งค่า" }
 ];
 let tourIdx = 0;
 
@@ -2370,7 +2174,7 @@ function renderTourStep() {
 function switchTab(tab) {
   playMicroSound("tap");
   state.currentTab = tab;
-  ["home", "bills", "fund", "fuel", "more"].forEach((t) => {
+  ["home", "bills", "fund", "fuel", "bank", "more"].forEach((t) => {
     document.getElementById(`view-${t}`)?.classList.toggle("hidden", t !== tab);
     const dock = document.getElementById(`dock-${t}`);
     if (dock) {
@@ -2395,26 +2199,17 @@ async function bindMonthSubscription() {
 
 function bindEvents() {
   document.querySelectorAll("#bottomDock [data-tab]").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab"))));
-  document.querySelectorAll("#view-fund [data-fund-tab]").forEach((btn) => btn.addEventListener("click", () => {
-    playMicroSound("tap"); state.fundTab = btn.getAttribute("data-fund-tab"); renderFundTab();
-  }));
+  document.querySelectorAll("#view-fund [data-fund-tab]").forEach((btn) => btn.addEventListener("click", () => { playMicroSound("tap"); state.fundTab = btn.getAttribute("data-fund-tab"); renderFundTab(); }));
 
   document.getElementById("btnMemberPill")?.addEventListener("click", () => openIdentityModal(false));
   document.getElementById("moreIdentityBtn")?.addEventListener("click", () => openIdentityModal(false));
   document.getElementById("identityCloseBtn")?.addEventListener("click", () => document.getElementById("identityModal").classList.add("hidden"));
-  document.getElementById("identityModal")?.addEventListener("click", (e) => {
-    if (e.target === e.currentTarget && e.currentTarget.dataset.mandatory !== "1") e.currentTarget.classList.add("hidden");
-  });
+  document.getElementById("identityModal")?.addEventListener("click", (e) => { if (e.target === e.currentTarget && e.currentTarget.dataset.mandatory !== "1") e.currentTarget.classList.add("hidden"); });
 
-  document.getElementById("btnModeToggle")?.addEventListener("click", () => {
-    const p = getUserPrefs(); p.mode = p.mode === "dark" ? "light" : "dark"; saveUserPrefs(p); playMicroSound("tap"); applyAppearance();
-  });
+  document.getElementById("btnModeToggle")?.addEventListener("click", () => { const p = getUserPrefs(); p.mode = p.mode === "dark" ? "light" : "dark"; saveUserPrefs(p); playMicroSound("tap"); applyAppearance(); });
   document.getElementById("btnQuickSurface")?.addEventListener("click", () => {
     const unlockedSurfaces = SURFACE_OPTIONS.filter((s) => isCosmeticUnlocked(s.reqAch));
-    if (unlockedSurfaces.length <= 1) {
-      playMicroSound("alert");
-      return showIsland("ทำรางวัลความสำเร็จเพื่อปลดล็อกพื้นผิวพิเศษเพิ่ม!", "🔒");
-    }
+    if (unlockedSurfaces.length <= 1) { playMicroSound("alert"); return showIsland("ทำรางวัลความสำเร็จเพื่อปลดล็อกพื้นผิวพิเศษเพิ่ม!", "🔒"); }
     const p = getUserPrefs();
     const idx = unlockedSurfaces.findIndex((s) => s.id === p.surface);
     const next = unlockedSurfaces[(idx + 1) % unlockedSurfaces.length] || unlockedSurfaces[0];
@@ -2422,9 +2217,7 @@ function bindEvents() {
     showIsland(`เปลี่ยนพื้นผิวเป็น ${next.name}`, next.icon);
   });
 
-  [document.getElementById("btnThemes"), document.getElementById("headerSurfacePill"), document.getElementById("homeActiveFxBadge"), document.getElementById("homeAvatarWrap"), document.getElementById("moreStudioBtn")]
-    .forEach((el) => el?.addEventListener("click", openCosmeticSheet));
-
+  [document.getElementById("btnThemes"), document.getElementById("headerSurfacePill"), document.getElementById("homeActiveFxBadge"), document.getElementById("homeAvatarWrap"), document.getElementById("moreStudioBtn")].forEach((el) => el?.addEventListener("click", openCosmeticSheet));
   [document.getElementById("openDutySettingsBtn"), document.getElementById("moreRoutineBtn")].forEach((el) => el?.addEventListener("click", openDutySettingsSheet));
   [document.getElementById("btnOpenAchFromHome"), document.getElementById("moreAchBtn")].forEach((el) => el?.addEventListener("click", openAchievementsSheet));
   [document.getElementById("btnGuide"), document.getElementById("moreTourBtn")].forEach((el) => el?.addEventListener("click", startTour));
@@ -2455,23 +2248,14 @@ function bindEvents() {
   document.getElementById("btnLiteToggle")?.addEventListener("click", toggleLite);
   document.getElementById("moreLiteBtn")?.addEventListener("click", toggleLite);
 
-  document.getElementById("moreSplashBtn")?.addEventListener("click", () => {
-    const sp = document.getElementById("splashScreen");
-    sp.classList.remove("hide");
-    setTimeout(() => sp.classList.add("hide"), 950);
-  });
-
+  document.getElementById("moreSplashBtn")?.addEventListener("click", () => { const sp = document.getElementById("splashScreen"); sp.classList.remove("hide"); setTimeout(() => sp.classList.add("hide"), 950); });
   document.getElementById("prevMonthBtn")?.addEventListener("click", async () => { state.monthOffset -= 1; await bindMonthSubscription(); });
   document.getElementById("nextMonthBtn")?.addEventListener("click", async () => { state.monthOffset += 1; await bindMonthSubscription(); });
-
   document.getElementById("closeSheetBtn")?.addEventListener("click", closeSheet);
   document.getElementById("sheetBackdrop")?.addEventListener("click", (e) => { if (e.target === e.currentTarget) closeSheet(); });
-
   document.getElementById("tourSkipBtn")?.addEventListener("click", endTour);
   document.getElementById("tourPrevBtn")?.addEventListener("click", () => { tourIdx = Math.max(0, tourIdx - 1); renderTourStep(); });
-  document.getElementById("tourNextBtn")?.addEventListener("click", () => {
-    if (tourIdx >= TOUR_STEPS.length - 1) endTour(); else { tourIdx += 1; renderTourStep(); }
-  });
+  document.getElementById("tourNextBtn")?.addEventListener("click", () => { if (tourIdx >= TOUR_STEPS.length - 1) endTour(); else { tourIdx += 1; renderTourStep(); } });
 }
 
 async function bootstrap() {
