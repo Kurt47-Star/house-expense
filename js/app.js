@@ -1490,6 +1490,16 @@ function openEditBankInfoSheet() {
   });
 }
 
+function extractTimeFromSlipText(rawText = "") {
+  const text = String(rawText || "");
+  // จับรูปแบบเวลาในสลิปไทย เช่น 15:04, 15:04 น., 15.04 น., 09:30:12
+  const m1 = text.match(/\b([01]?\d|2[0-3])\s*:\s*([0-5]\d)(?:\s*:\s*[0-5]\d)?\b/);
+  if (m1) return `${m1[1].padStart(2, "0")}:${m1[2]}`;
+  const m2 = text.match(/\b([01]?\d|2[0-3])\.([0-5]\d)\s*(?:น\.?|น)\b/);
+  if (m2) return `${m2[1].padStart(2, "0")}:${m2[2]}`;
+  return "";
+}
+
 function openVendorPayoutSheet(catKey) {
   playMicroSound("tap");
   const cat = BILL_CATEGORIES.find((c) => c.key === catKey) || BILL_CATEGORIES[0];
@@ -1497,47 +1507,146 @@ function openVendorPayoutSheet(catKey) {
   const curPayout = state.monthData?.vendorPayouts?.[catKey] || { paid: false, amount: 0, date: "", time: "", slipUrl: "" };
   const defaultAmt = curPayout.amount || billsSummary.perCategory[catKey]?.total || 0;
   let uploadedSlipUrl = curPayout.slipUrl || "";
+  let scannedSlipTime = curPayout.scannedTime || "";
 
   openSheet(
     `📤 บันทึกจ่าย${cat.label}ออก`,
     `<div class="space-y-3">
-      <div><label class="text-[11px] t-muted">ยอดที่โอนจ่ายออกจริง (บาท)</label><input id="vpAmtInput" type="number" step="0.01" value="${defaultAmt}" class="w-full apple-sub rounded-xl px-3 py-2 text-base font-black t-accent outline-none mt-1" /></div>
-      <div class="grid grid-cols-2 gap-2">
-        <div><label class="text-[11px] t-muted">วันที่โอน</label><input id="vpDateInput" type="text" value="${curPayout.date || getThaiTodayStr()}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" /></div>
-        <div><label class="text-[11px] t-muted">เวลาที่โอน</label><input id="vpTimeInput" type="text" value="${curPayout.time || getCurrentTimeStr()}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" /></div>
+      <div>
+        <label class="text-[11px] t-muted">ยอดที่โอนจ่ายออกจริง (บาท)</label>
+        <input id="vpAmtInput" type="number" step="0.01" value="${defaultAmt}" class="w-full apple-sub rounded-xl px-3 py-2 text-base font-black t-accent outline-none mt-1" />
       </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[11px] t-muted">วันที่โอน</label>
+          <input id="vpDateInput" type="text" value="${curPayout.date || getThaiTodayStr()}" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" />
+        </div>
+        <div>
+          <label class="text-[11px] t-muted">เวลาที่โอน (HH:MM)</label>
+          <input id="vpTimeInput" type="text" value="${curPayout.time || getCurrentTimeStr()}" placeholder="เช่น 15:04" class="w-full apple-sub rounded-xl px-3 py-2 text-xs font-bold t-main outline-none mt-1" />
+        </div>
+      </div>
+
+      <div id="vpTimeMatchBox" class="hidden rounded-2xl p-2.5 text-[11px] font-bold"></div>
+
       <div class="space-y-1.5">
-        <label class="text-[11px] t-muted">📎 แนบสลิปการโอนจ่ายให้เจ้าของบ้าน / AIS</label>
+        <label class="text-[11px] t-muted">📎 แนบสลิปการโอนจ่าย (สแกน OCR เทียบเวลา &amp; ยอดอัตโนมัติ)</label>
         <input id="vpSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
+        <div id="vpOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
         <img id="vpSlipPreview" src="${uploadedSlipUrl}" alt="สลิป" class="${uploadedSlipUrl ? "" : "hidden"} max-h-40 rounded-2xl mx-auto border" style="border-color:var(--card-border);" />
       </div>
+
       <button id="vpSaveBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันจ่าย${cat.label}เรียบร้อยแล้ว</button>
       ${curPayout.paid ? `<button id="vpCancelPaidBtn" type="button" class="w-full py-2.5 rounded-2xl text-xs font-bold apple-sub t-danger">↩️ ยกเลิกสถานะจ่ายแล้ว</button>` : ""}
     </div>`
   );
 
   const body = document.getElementById("sheetBody");
+  const amtInput = body.querySelector("#vpAmtInput");
+  const timeInput = body.querySelector("#vpTimeInput");
+  const matchBox = body.querySelector("#vpTimeMatchBox");
+
+  const updateTimeComparison = () => {
+    if (!scannedSlipTime) {
+      matchBox.classList.add("hidden");
+      return;
+    }
+    const entered = timeInput.value.trim().replace(".", ":");
+    const normEntered = entered.match(/^(\d{1,2}):(\d{2})/)
+      ? `${entered.split(":")[0].padStart(2, "0")}:${entered.split(":")[1].slice(0, 2)}`
+      : entered;
+
+    matchBox.classList.remove("hidden");
+    if (normEntered === scannedSlipTime) {
+      matchBox.style.cssText = "background: rgba(52,211,153,0.16); border: 1px solid var(--success); color: var(--success);";
+      matchBox.innerHTML = `✅ เวลาที่กรอก (${normEntered}) ตรงกับเวลาในสลิป (${scannedSlipTime})`;
+    } else {
+      matchBox.style.cssText = "background: rgba(251,191,36,0.16); border: 1px solid var(--warning); color: var(--warning);";
+      matchBox.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span>⚠️ เวลาไม่ตรงกับสลิป (ในสลิป: <strong>${scannedSlipTime}</strong>)</span>
+          <button id="vpUseSlipTimeBtn" type="button" class="px-2 py-1 rounded-lg text-[10px] font-extrabold flex-shrink-0" style="background: var(--accent); color: var(--accent-text);">ใช้เวลาสลิป</button>
+        </div>`;
+      matchBox.querySelector("#vpUseSlipTimeBtn")?.addEventListener("click", () => {
+        playMicroSound("tap");
+        timeInput.value = scannedSlipTime;
+        updateTimeComparison();
+      });
+    }
+  };
+
+  timeInput.addEventListener("input", updateTimeComparison);
+  updateTimeComparison();
+
   body.querySelector("#vpSlipInput").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressSlipImage(file);
+    const statusEl = body.querySelector("#vpOcrStatus");
     const imgEl = body.querySelector("#vpSlipPreview");
-    imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
-    try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
+    statusEl.classList.remove("hidden");
+    statusEl.textContent = "🗜️ กำลังย่อภาพสลิป...";
+
+    const compressed = await compressSlipImage(file);
+    imgEl.src = compressed.dataUrl;
+    imgEl.classList.remove("hidden");
+
+    // 1) สแกน OCR อ่านข้อความทั้งหมดเพื่อดึงเวลาโอน + ยอดเงิน
+    statusEl.textContent = "🔍 กำลังสแกนเวลาโอนและยอดเงินจากสลิป...";
+    try {
+      let rawText = "";
+      if (window.Tesseract?.recognize) {
+        const res = await window.Tesseract.recognize(compressed.dataUrl, "tha+eng", {
+          logger: (m) => {
+            if (m.status === "recognizing text" && typeof m.progress === "number") {
+              statusEl.textContent = `🔍 กำลังสแกนสลิป... ${Math.round(m.progress * 100)}%`;
+            }
+          }
+        });
+        rawText = res?.data?.text || "";
+      }
+
+      const ocrAmt = await scanSlipAmount(compressed.dataUrl);
+      const foundTime = extractTimeFromSlipText(rawText);
+
+      if (foundTime) {
+        scannedSlipTime = foundTime;
+        updateTimeComparison();
+      } else {
+        matchBox.classList.remove("hidden");
+        matchBox.style.cssText = "background: var(--card-sub); border: 1px solid var(--card-border); color: var(--text-sub);";
+        matchBox.textContent = "ℹ️ อ่านเวลาจากสลิปไม่ชัด กรุณาตรวจสอบเวลาที่โอนด้วยตนเอง";
+      }
+
+      const parts = [];
+      if (foundTime) parts.push(`เวลาในสลิป ${foundTime}`);
+      if (ocrAmt?.amount) {
+        parts.push(`ยอด ${formatBaht(ocrAmt.amount)}`);
+        if (!Number(amtInput.value)) amtInput.value = ocrAmt.amount;
+      }
+      statusEl.textContent = parts.length ? `✅ สแกนสำเร็จ: ${parts.join(" • ")}` : "✅ อัปโหลดสลิปเรียบร้อย";
+    } catch (_) {
+      statusEl.textContent = "✅ อัปโหลดสลิปเรียบร้อย (ไม่สามารถสแกน OCR ได้)";
+    }
+
+    try {
+      uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url;
+    } catch (_) {
+      uploadedSlipUrl = compressed.dataUrl;
+    }
   });
 
   body.querySelector("#vpSaveBtn").addEventListener("click", async () => {
-    const amount = parseFloat(body.querySelector("#vpAmtInput").value) || 0;
+    const amount = parseFloat(amtInput.value) || 0;
     const vendorPayouts = structuredClone(state.monthData?.vendorPayouts || {});
     vendorPayouts[catKey] = {
       paid: true,
       amount,
       date: body.querySelector("#vpDateInput").value.trim() || getThaiTodayStr(),
-      time: body.querySelector("#vpTimeInput").value.trim() || getCurrentTimeStr(),
+      time: timeInput.value.trim() || getCurrentTimeStr(),
+      scannedTime: scannedSlipTime,
       slipUrl: uploadedSlipUrl
     };
     const patch = { vendorPayouts };
-    // ถ้าจ่ายค่าเน็ต AIS Fibre แล้ว ปิดแจ้งเตือนทบ 2 เดือนอัตโนมัติ
     if (catKey === "internet" && state.monthData?.internetRollover?.enabled) {
       patch.internetRollover = { ...state.monthData.internetRollover, enabled: false };
     }
@@ -1548,7 +1657,7 @@ function openVendorPayoutSheet(catKey) {
 
   body.querySelector("#vpCancelPaidBtn")?.addEventListener("click", async () => {
     const vendorPayouts = structuredClone(state.monthData?.vendorPayouts || {});
-    vendorPayouts[catKey] = { paid: false, amount: 0, date: "", time: "", slipUrl: "" };
+    vendorPayouts[catKey] = { paid: false, amount: 0, date: "", time: "", scannedTime: "", slipUrl: "" };
     playMicroSound("alert"); closeSheet();
     showIsland(`ยกเลิกสถานะจ่าย${cat.label}แล้ว`, "↩️");
     await updateMonthField(state.monthKey, { vendorPayouts });
