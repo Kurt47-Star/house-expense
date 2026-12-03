@@ -185,7 +185,7 @@
 
         <div class="space-y-2.5">
           <div class="px-1 flex items-center justify-between">
-            <span class="text-xs font-bold t-muted">👥 สถานะรายบุคคล (แตะจุดสีเพื่อสลับจ่ายแล้ว/ค้าง)</span>
+            <span class="text-xs font-bold t-muted">👥 สถานะรายบุคคล (แตะจุดสีเพื่อดูยอด)</span>
             <span class="text-[10px] t-muted">✓ = จ่ายแล้ว</span>
           </div>
           <div id="billsMembersList" class="space-y-2.5"></div>
@@ -241,14 +241,16 @@
         <div id="fuelMainCard" class="hero-card p-5 space-y-4"></div>
         <div class="space-y-2.5">
           <div class="px-1 flex items-center justify-between">
-            <span class="text-xs font-bold t-muted">👥 แตะชื่อสมาชิกเพื่อเปิด/ปิดผู้ร่วมหาร</span>
+            <span class="text-xs font-bold t-muted">👥 แตะชื่อสมาชิกเพื่อโอน / แนบสลิป</span>
             <span id="fuelPerPersonBadge" class="text-[11px] font-bold t-accent">0 ฿ / คน</span>
           </div>
           <div id="fuelMembersGrid" class="grid grid-cols-2 gap-2.5"></div>
         </div>
       </section>
+
       <!-- ==================== TAB 4.5: บัญชีจริง (REAL BANK) ==================== -->
       <section id="view-bank" class="hidden space-y-4 stagger-in"></section>
+
       <!-- ==================== TAB 5: เพิ่มเติม (MORE) ==================== -->
       <section id="view-more" class="hidden space-y-4 stagger-in">
         <div class="px-1 text-xs font-bold t-muted">⚙️ เครื่องมือ, Cosmetic &amp; ตั้งค่า</div>
@@ -369,7 +371,7 @@
 
     <!-- ================= FLOATING BOTTOM NAVIGATION DOCK ================= -->
     <nav id="bottomDockWrap" class="fixed bottom-3 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[424px] z-40">
-     <div id="bottomDock" class="apple-glass border rounded-[26px] px-1 py-1.5 grid grid-cols-6 gap-0.5 shadow-2xl">
+      <div id="bottomDock" class="apple-glass border rounded-[26px] px-1 py-1.5 grid grid-cols-6 gap-0.5 shadow-2xl">
         <button id="dock-home" data-tab="home" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
           <span class="text-base leading-none">🏠</span>
           <span class="text-[9px] font-bold mt-1">หน้าหลัก</span>
@@ -395,6 +397,8 @@
           <span class="text-[9px] font-bold mt-1">เพิ่มเติม</span>
         </button>
       </div>
+    </nav>
+  </div>
 
   <!-- ============================================================
        MODALS & APPLE BOTTOM SHEETS
