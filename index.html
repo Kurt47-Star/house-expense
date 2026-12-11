@@ -166,6 +166,7 @@
             </div>
             <div class="flex flex-col items-end gap-1.5">
               <button id="editBillsBtn" type="button" class="text-[10px] font-bold px-2.5 py-1 rounded-full active:scale-95 transition" style="background: var(--accent-soft); color: var(--accent);">✏️ ตั้งยอดบิล</button>
+              <button id="openElectricConfigBtn" type="button" class="text-[10px] font-bold px-2.5 py-1 rounded-full active:scale-95 transition" style="background: rgba(245, 158, 11, 0.18); color: var(--warning);">⚡ ไฟ Dynamic</button>
               <button id="openPaySheetBtn" type="button" class="btn-accent text-[10px] font-bold px-2.5 py-1 rounded-full">🧾 แนบสลิป OCR</button>
             </div>
           </div>
@@ -177,6 +178,8 @@
 
           <div id="billBreakdownList" class="hidden grid grid-cols-2 gap-2 pt-1"></div>
         </div>
+
+        <div id="electricDynamicCard"></div>
 
         <div class="glass-card p-3 flex flex-wrap items-center justify-between gap-2">
           <span class="text-[11px] font-bold t-muted">สีสถานะ 4 หมวด:</span>
@@ -256,6 +259,17 @@
         <div class="px-1 text-xs font-bold t-muted">⚙️ เครื่องมือ, Cosmetic &amp; ตั้งค่า</div>
 
         <div class="glass-card overflow-hidden divide-y" style="border-color: var(--card-border);">
+          <button id="moreElectricBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: rgba(245, 158, 11, 0.18);">⚡</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">คิดค่าไฟแบบ Dynamic (Weight / Multiplier)</div>
+                <div id="moreElectricSub" class="text-[11px] t-muted">ตั้งค่าฐานส่วนกลาง + ตัวคูณรายบุคคลแยกตามเดือน</div>
+              </div>
+            </div>
+            <span class="t-muted text-lg">›</span>
+          </button>
+
           <button id="moreRoutineBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
             <div class="flex items-center gap-3">
               <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">📅</span>

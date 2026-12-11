@@ -1,5 +1,6 @@
 // js/finance.js — Pure Financial & Duty Rotation Calculation Engine
 import { MEMBERS } from "./firebase.js";
+import { calculateElectricSplit } from "./electric.js";
 
 export const BILL_CATEGORIES = [
   { key: "rent", label: "ค่าเช่า", dotClass: "rent", short: "เช่า" },
@@ -34,6 +35,14 @@ export function calculateBillsSummary(monthData, memberCount = MEMBERS.length) {
   const bills = monthData?.bills || {};
   const count = Math.max(1, memberCount);
 
+  const rawElectric = Number(bills.electric) || 0;
+  const electricSplit = calculateElectricSplit(
+    rawElectric,
+    monthData?.electricConfig,
+    MEMBERS,
+    monthData?.monthKey || ""
+  );
+
   const perCategory = {};
   let totalBills = 0;
   let totalPerPerson = 0;
@@ -41,10 +50,21 @@ export function calculateBillsSummary(monthData, memberCount = MEMBERS.length) {
   BILL_CATEGORIES.forEach((cat) => {
     const raw = Number(bills[cat.key]) || 0;
     const perPerson = raw / count;
-    perCategory[cat.key] = {
-      total: raw,
-      perPerson
-    };
+    if (cat.key === "electric") {
+      perCategory[cat.key] = {
+        total: electricSplit.totalBill,
+        perPerson,
+        isDynamic: electricSplit.enabled,
+        minShare: electricSplit.minShare,
+        maxShare: electricSplit.maxShare,
+        byMember: electricSplit.byMember
+      };
+    } else {
+      perCategory[cat.key] = {
+        total: raw,
+        perPerson
+      };
+    }
     totalBills += raw;
     totalPerPerson += perPerson;
   });
@@ -52,13 +72,21 @@ export function calculateBillsSummary(monthData, memberCount = MEMBERS.length) {
   const memberBills = monthData?.memberBills || {};
   const memberStatus = MEMBERS.map((m) => {
     const st = memberBills[m.id] || {};
+    const electricDetail = electricSplit.byMember[m.id] || null;
+    const categoryShares = {};
     let paidCount = 0;
     let paidAmount = 0;
     let unpaidAmount = 0;
+    let totalDue = 0;
 
     BILL_CATEGORIES.forEach((cat) => {
       const isPaid = Boolean(st[cat.key]);
-      const share = perCategory[cat.key].perPerson;
+      const share =
+        cat.key === "electric" && electricDetail
+          ? electricDetail.amount
+          : perCategory[cat.key].perPerson;
+      categoryShares[cat.key] = share;
+      totalDue += share;
       if (isPaid) {
         paidCount += 1;
         paidAmount += share;
@@ -67,20 +95,26 @@ export function calculateBillsSummary(monthData, memberCount = MEMBERS.length) {
       }
     });
 
+    const round2 = (v) => Math.round(v * 100) / 100;
+
     return {
       member: m,
       categories: st,
+      categoryShares,
+      electricDetail,
       paidCount,
       allPaid: paidCount === BILL_CATEGORIES.length,
-      paidAmount,
-      unpaidAmount
+      totalDue: round2(totalDue),
+      paidAmount: round2(paidAmount),
+      unpaidAmount: round2(unpaidAmount)
     };
   });
 
   return {
     perCategory,
-    totalBills,
-    totalPerPerson,
+    electric: electricSplit,
+    totalBills: Math.round(totalBills * 100) / 100,
+    totalPerPerson: Math.round(totalPerPerson * 100) / 100,
     memberStatus
   };
 }

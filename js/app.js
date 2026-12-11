@@ -5,6 +5,8 @@ import {
   subscribeHouseGlobal,
   updateMonthField,
   updateGlobalField,
+  saveElectricConfig,
+  getMonthElectricConfig,
   HOUSE_PROMPTPAY_ID
 } from "./firebase.js";
 import {
@@ -16,6 +18,13 @@ import {
   calculateSettlementPlan,
   getOrderedRoutines
 } from "./finance.js";
+import {
+  ELECTRIC_WEIGHT_PRESETS,
+  normalizeElectricConfig,
+  calculateElectricSplit,
+  formatWeight,
+  getPrevMonthKey
+} from "./electric.js";
 import {
   compressSlipImage,
   uploadSlipToImgBB,
@@ -844,36 +853,141 @@ function renderHomeTab() {
   const bills = calculateBillsSummary(state.monthData);
   const myBill = bills.memberStatus.find((x) => x.member.id === state.currentUserId);
   document.getElementById("homeTileBillsAmt").textContent = myBill && myBill.unpaidAmount > 0 ? `ค้าง ${formatBaht(myBill.unpaidAmount)}` : "✅ จ่ายครบ";
-  document.getElementById("homeTileBillsSub").textContent = `ทั้งบ้าน ${formatBaht(bills.totalBills)}`;
+  document.getElementById("homeTileBillsSub").textContent = bills.electric.enabled
+    ? `ทั้งบ้าน ${formatBaht(bills.totalBills)} • ⚡ ไฟ Dynamic`
+    : `ทั้งบ้าน ${formatBaht(bills.totalBills)}`;
 
   const fl = getFuelRoundInfo(state.monthData, state.activeFuelWeek);
   document.getElementById("homeTileFuelAmt").textContent = fl.completed ? "✨ เสร็จสิ้น" : `${fl.fillPct}%`;
   document.getElementById("homeTileFuelSub").textContent = `สัปดาห์ที่ ${fl.weekNum} • ${fl.paidCount}/${MEMBERS.length} คน`;
 }
 
-// --- TAB 2: BILLS (LINKED WITH REAL BANK PAYOUT STATUS) ---
+// --- TAB 2: BILLS (LINKED WITH REAL BANK PAYOUT STATUS + DYNAMIC ELECTRICITY) ---
 function renderBillsTab() {
   const summary = calculateBillsSummary(state.monthData);
+  const elSplit = summary.electric;
+  const me = getActiveMember();
+  const myBillStatus = summary.memberStatus.find((x) => x.member.id === state.currentUserId) || summary.memberStatus[0];
   const payouts = state.monthData?.vendorPayouts || {};
   const netPaidToVendor = Boolean(payouts.internet?.paid);
   const allVendorPaid = BILL_CATEGORIES.every((c) => summary.perCategory[c.key].total <= 0 || Boolean(payouts[c.key]?.paid));
   const rollover = state.monthData?.internetRollover || { enabled: false, prevAmount: 0, currentAmount: summary.perCategory.internet.total, prevLabel: "พ.ย.", dueDay: 28 };
 
-  document.getElementById("billsPerPersonHero").innerHTML = `${formatBaht(summary.totalPerPerson)} <span class="text-sm font-semibold t-accent">/คน</span>`;
-  document.getElementById("billsTotalSub").textContent = `รวมทั้งบ้าน ${formatBaht(summary.totalBills)} • หาร ${MEMBERS.length} คน`;
+  if (elSplit.enabled && myBillStatus) {
+    document.getElementById("billsPerPersonHero").innerHTML = `${formatBaht(myBillStatus.totalDue)} <span class="text-sm font-semibold t-accent">(${me.name})</span>`;
+    document.getElementById("billsTotalSub").textContent = `รวมทั้งบ้าน ${formatBaht(summary.totalBills)} • เฉลี่ย ${formatBaht(summary.totalPerPerson)}/คน • ⚡ ไฟ Dynamic`;
+  } else {
+    document.getElementById("billsPerPersonHero").innerHTML = `${formatBaht(summary.totalPerPerson)} <span class="text-sm font-semibold t-accent">/คน</span>`;
+    document.getElementById("billsTotalSub").textContent = `รวมทั้งบ้าน ${formatBaht(summary.totalBills)} • หาร ${MEMBERS.length} คน`;
+  }
 
   document.getElementById("billBreakdownList").innerHTML = BILL_CATEGORIES.map((cat) => {
     const info = summary.perCategory[cat.key];
-    const lbl = cat.key === "internet" && rollover.enabled && !netPaidToVendor ? "ค่าเน็ต (ทบ 2 เดือน)" : cat.label;
+    let lbl = cat.key === "internet" && rollover.enabled && !netPaidToVendor ? "ค่าเน็ต (ทบ 2 เดือน)" : cat.label;
+    let displayAmt = info.perPerson;
+    if (cat.key === "electric" && elSplit.enabled && myBillStatus?.electricDetail) {
+      lbl = `ค่าไฟ (${formatWeight(myBillStatus.electricDetail.weight)})`;
+      displayAmt = myBillStatus.electricDetail.amount;
+    }
     return `
       <div class="apple-sub rounded-2xl p-2.5 flex items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 min-w-0">
           <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background: ${BILL_COLORS[cat.key]};"></span>
           <span class="text-[11px] font-semibold t-main truncate">${lbl}</span>
         </div>
-        <span class="text-xs font-extrabold t-accent flex-shrink-0">${formatBaht(info.perPerson)}</span>
+        <span class="text-xs font-extrabold t-accent flex-shrink-0">${formatBaht(displayAmt)}</span>
       </div>`;
   }).join("");
+
+  // Dynamic Electricity Card (Toggleable per YYYY-MM)
+  const elCard = document.getElementById("electricDynamicCard");
+  if (elCard) {
+    const basePct = elSplit.totalBill > 0 ? Math.min(100, Math.max(0, elSplit.effectiveBasePercent)) : elSplit.config.basePercent;
+    const varPct = Math.round((100 - basePct) * 100) / 100;
+    const baseDesc = elSplit.config.baseMode === "amount"
+      ? `คงที่ ${formatBaht(elSplit.sharedBaseTotal)}`
+      : `${elSplit.config.basePercent}% (${formatBaht(elSplit.sharedBaseTotal)})`;
+
+    elCard.innerHTML = elSplit.enabled
+      ? `
+        <div class="glass-card p-3.5 space-y-2.5 border" style="border-color: rgba(245, 158, 11, 0.55);">
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-xs font-extrabold t-warning">⚡ คิดค่าไฟแบบ Dynamic</span>
+                <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="background: rgba(245, 158, 11, 0.2); color: var(--warning);">${state.monthKey}</span>
+              </div>
+              <div class="text-[10px] t-muted mt-0.5">ฐานส่วนกลาง ${baseDesc} + ส่วนแปรผัน ${formatBaht(elSplit.variableTotal)}</div>
+            </div>
+            <div class="flex items-center gap-1.5 flex-shrink-0">
+              <button id="quickToggleElectricBtn" type="button" class="px-2.5 py-1 rounded-full text-[10px] font-bold active:scale-95 transition" style="background: rgba(52, 211, 153, 0.2); color: var(--success);">เปิดอยู่</button>
+              <button id="cardElectricConfigBtn" type="button" class="apple-sub px-2.5 py-1 rounded-full text-[10px] font-bold t-accent active:scale-95 transition">⚙️ Weight</button>
+            </div>
+          </div>
+
+          <div class="space-y-1">
+            <div class="w-full h-2 rounded-full overflow-hidden flex" style="background: var(--track-bg);">
+              <div style="width:${basePct}%; background: #38bdf8;" title="ฐานส่วนกลาง"></div>
+              <div style="width:${varPct}%; background: #f59e0b;" title="ส่วนแปรผันตาม Weight"></div>
+            </div>
+            <div class="flex items-center justify-between text-[9px] t-muted">
+              <span>🔵 ฐานส่วนกลาง ${basePct}% (${formatBaht(elSplit.sharedBaseTotal)})</span>
+              <span>🟠 ตาม Weight ${varPct}% (${formatBaht(elSplit.variableTotal)})</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5">
+            ${elSplit.shares.map((sh) => {
+              const isMe = sh.memberId === state.currentUserId;
+              return `
+                <div class="apple-sub rounded-xl p-2 space-y-0.5 ${isMe ? "border" : ""}" style="${isMe ? "border-color: var(--warning);" : ""}">
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="text-[11px] font-bold t-main truncate">${sh.member.emoji} ${sh.member.name}</span>
+                    <span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full flex-shrink-0" style="background: rgba(245, 158, 11, 0.18); color: var(--warning);">${formatWeight(sh.weight)}</span>
+                  </div>
+                  <div class="flex items-baseline justify-between gap-1">
+                    <span class="text-[9px] t-muted truncate">ฐาน ${formatBaht(sh.baseAmount)} + ${formatBaht(sh.variableAmount)}</span>
+                    <span class="text-xs font-black t-accent flex-shrink-0">${formatBaht(sh.amount)}</span>
+                  </div>
+                </div>`;
+            }).join("")}
+          </div>
+
+          <div class="flex items-center justify-between text-[10px] pt-1 border-t" style="border-color: var(--card-border);">
+            <span class="t-success font-bold">✓ รวม ${formatBaht(elSplit.sumAllocated)} = บิลจริง ${formatBaht(elSplit.totalBill)}</span>
+            <span class="t-muted">Weight รวม ${elSplit.totalWeight}</span>
+          </div>
+        </div>`
+      : `
+        <div class="glass-card p-3 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="text-xs font-bold t-main">⚡ คิดค่าไฟแบบ Dynamic (Weight)</span>
+              <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full apple-sub t-muted">${state.monthKey}</span>
+            </div>
+            <div class="text-[10px] t-muted mt-0.5">ปิดอยู่ • กำลังหารเท่ากันทุกคน (${formatBaht(elSplit.equalShare)}/คน)</div>
+          </div>
+          <div class="flex items-center gap-1.5 flex-shrink-0">
+            <button id="quickToggleElectricBtn" type="button" class="apple-sub px-2.5 py-1.5 rounded-xl text-[10px] font-bold t-muted active:scale-95 transition">ปิดอยู่</button>
+            <button id="cardElectricConfigBtn" type="button" class="btn-accent px-2.5 py-1.5 rounded-xl text-[10px] font-bold active:scale-95 transition">⚙️ ตั้งค่า</button>
+          </div>
+        </div>`;
+
+    elCard.querySelector("#cardElectricConfigBtn")?.addEventListener("click", openElectricConfigSheet);
+    elCard.querySelector("#quickToggleElectricBtn")?.addEventListener("click", async () => {
+      if (!state.monthData) return;
+      const curCfg = normalizeElectricConfig(state.monthData.electricConfig, MEMBERS, state.monthKey);
+      const nextEnabled = !curCfg.enabled;
+      playMicroSound(nextEnabled ? "success" : "tap");
+      showIsland(
+        nextEnabled
+          ? `เปิดคิดค่าไฟ Dynamic เดือน ${state.monthKey} แล้ว`
+          : `ปิดคิดค่าไฟ Dynamic เดือน ${state.monthKey} (หารเท่ากัน)`,
+        "⚡"
+      );
+      await saveElectricConfig(state.monthKey, { ...curCfg, enabled: nextEnabled });
+    });
+  }
 
   document.getElementById("billsLegendRow").innerHTML = BILL_CATEGORIES.map((cat) => `
     <span class="inline-flex items-center gap-1 text-[10px] font-semibold t-main">
@@ -931,16 +1045,20 @@ function renderBillsTab() {
   const listBox = document.getElementById("billsMembersList");
   listBox.innerHTML = rolloverBannerHtml + sorted.map((item) => {
     const isMe = item.member.id === state.currentUserId;
-    const allPaid = item.unpaidAmount <= 0 && summary.totalPerPerson > 0;
+    const allPaid = item.unpaidAmount <= 0 && item.totalDue > 0;
     const mPrefs = getUserPrefs(item.member.id);
     const fObj = AVATAR_FRAMES.find((x) => x.id === mPrefs.avatarFrame) || AVATAR_FRAMES[0];
     const safeFrame = isCosmeticUnlocked(fObj.reqAch, item.member.id) ? fObj.id : "none";
+    const elDetail = item.electricDetail;
 
     const dots = BILL_CATEGORIES.map((cat) => {
       const paid = Boolean(item.categories[cat.key]);
       const col = BILL_COLORS[cat.key];
-      const catAmt = summary.perCategory[cat.key].perPerson;
-      return `<button type="button" data-info-bill-label="${cat.label}" data-info-bill-amt="${catAmt}" data-info-bill-paid="${paid ? "1" : "0"}" class="cat-dot"
+      const catAmt = item.categoryShares?.[cat.key] ?? summary.perCategory[cat.key].perPerson;
+      const detailNote = cat.key === "electric" && elSplit.enabled && elDetail
+        ? ` (${formatWeight(elDetail.weight)} • ฐาน ${formatBaht(elDetail.baseAmount)} + แปรผัน ${formatBaht(elDetail.variableAmount)})`
+        : "";
+      return `<button type="button" data-info-bill-label="${cat.label}" data-info-bill-amt="${catAmt}" data-info-bill-detail="${detailNote}" data-info-bill-paid="${paid ? "1" : "0"}" class="cat-dot"
         style="${paid ? `background:${col}; box-shadow:0 0 8px ${col}88;` : `background:transparent; border:1.5px dashed ${col}; color:${col};`}"
         title="${cat.label}">${paid ? "✓" : "•"}</button>`;
     }).join("");
@@ -950,9 +1068,10 @@ function renderBillsTab() {
         <div class="flex items-center gap-2.5 min-w-0">
           ${avatarHTML(item.member.emoji, safeFrame, "w-10 h-10 text-lg")}
           <div class="min-w-0 space-y-1">
-            <div class="flex items-center gap-1.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
               <span class="text-sm font-extrabold t-main truncate">${item.member.name}</span>
               ${isMe ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="background:var(--accent); color:var(--accent-text);">คุณ</span>` : ""}
+              ${elSplit.enabled && elDetail ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="background: rgba(245, 158, 11, 0.18); color: var(--warning);">⚡ ${formatWeight(elDetail.weight)} • ${formatBaht(elDetail.amount)}</span>` : ""}
             </div>
             <div class="flex items-center gap-1.5 flex-wrap">
               <div class="flex items-center gap-1">${dots}</div>
@@ -974,8 +1093,9 @@ function renderBillsTab() {
       playMicroSound("tap");
       const lbl = btn.getAttribute("data-info-bill-label");
       const amt = Number(btn.getAttribute("data-info-bill-amt")) || 0;
+      const detail = btn.getAttribute("data-info-bill-detail") || "";
       const paid = btn.getAttribute("data-info-bill-paid") === "1";
-      showIsland(`${lbl}: ${formatBaht(amt)} (${paid ? "จ่ายแล้ว" : "ยังค้างชำระ"})`, paid ? "✅" : "⏳");
+      showIsland(`${lbl}: ${formatBaht(amt)}${detail} (${paid ? "จ่ายแล้ว" : "ยังค้างชำระ"})`, paid ? "✅" : "⏳");
     });
   });
   listBox.querySelectorAll("[data-open-house-pay]").forEach((btn) => {
@@ -1669,6 +1789,14 @@ function renderMoreTab() {
   document.getElementById("moreAchSub").textContent = `ปลดล็อกแล้ว ${unlocked.length}/${ACHIEVEMENTS.length} รางวัล`;
   const rCount = (state.globalData?.routines || []).length;
   document.getElementById("moreRoutineSub").textContent = `ตั้งค่าไว้ ${rCount} กิจวัตร • วนคิวอัตโนมัติ`;
+  const elSub = document.getElementById("moreElectricSub");
+  if (elSub) {
+    const cfg = normalizeElectricConfig(state.monthData?.electricConfig, MEMBERS, state.monthKey);
+    const baseText = cfg.baseMode === "amount" ? `ฐานคงที่ ${formatBaht(cfg.baseAmount)}` : `ฐาน ${cfg.basePercent}%`;
+    elSub.textContent = cfg.enabled
+      ? `เดือน ${state.monthKey} • เปิดอยู่ (${baseText} + Weight)`
+      : `เดือน ${state.monthKey} • ปิดอยู่ (หารเท่ากันทุกคน)`;
+  }
 }
 
 // ==========================================================================
@@ -1905,7 +2033,20 @@ function openHousePaySheet(memberId) {
   const member = getMemberById(memberId);
   const summary = calculateBillsSummary(state.monthData);
   const status = summary.memberStatus.find((x) => x.member.id === member.id);
-  const categories = BILL_CATEGORIES.map((c) => ({ ...c, color: BILL_COLORS[c.key], perPerson: summary.perCategory[c.key].perPerson, paid: Boolean(status?.categories?.[c.key]) }));
+  const elDetail = status?.electricDetail || null;
+  const categories = BILL_CATEGORIES.map((c) => {
+    const shareAmt = status?.categoryShares?.[c.key] ?? summary.perCategory[c.key].perPerson;
+    const extraLabel = c.key === "electric" && summary.electric.enabled && elDetail
+      ? ` (${formatWeight(elDetail.weight)}: ฐาน ${formatBaht(elDetail.baseAmount)} + ${formatBaht(elDetail.variableAmount)})`
+      : "";
+    return {
+      ...c,
+      displayLabel: `${c.label}${extraLabel}`,
+      color: BILL_COLORS[c.key],
+      perPerson: shareAmt,
+      paid: Boolean(status?.categories?.[c.key])
+    };
+  });
   const allMemberBillSlips = cleanList(state.monthData?.billTransactions?.length ? state.monthData.billTransactions : state.monthData?.billSlips);
   const existingSlips = allMemberBillSlips.filter((t) => t.memberId === member.id);
   let payMode = "all";
@@ -1915,7 +2056,7 @@ function openHousePaySheet(memberId) {
     "🧾 แนบสลิปจ่ายค่าบ้าน",
     `<div class="seg-2"><div id="hpModePill" class="seg-2-pill"></div><button id="hpBtnAll" type="button" class="seg-btn" style="color: var(--accent-text);">💰 จ่ายรวมก้อนเดียว</button><button id="hpBtnSplit" type="button" class="seg-btn t-muted">🧾 จ่ายแยกตามหมวด</button></div>
     <div id="hpLumpBox" class="apple-sub rounded-2xl p-3.5 space-y-2"><div class="text-[11px] font-bold t-accent">📋 รายละเอียดที่มาของยอดที่ต้องโอน:</div><div id="hpLumpList" class="space-y-1.5 text-xs"></div></div>
-    <div id="hpSplitBox" class="hidden apple-sub rounded-2xl p-3.5 space-y-2"><div class="text-[11px] font-bold t-muted">ติ๊กเลือกรายการบิลที่จะจ่ายในสลิปนี้:</div><div class="space-y-1.5">${categories.map((c) => `<label class="flex items-center justify-between p-2.5 rounded-xl border ${c.paid ? "opacity-55" : "cursor-pointer"}" style="background: var(--card-bg); border-color: var(--card-border);"><div class="flex items-center gap-2"><input type="checkbox" value="${c.key}" data-amt="${c.perPerson}" class="hp-cat-cb w-4 h-4 accent-sky-400" ${c.paid ? "disabled" : "checked"}><span class="w-2.5 h-2.5 rounded-full" style="background:${c.color};"></span><span class="text-xs font-semibold t-main ${c.paid ? "line-through" : ""}">${c.label}</span>${c.paid ? '<span class="text-[9px] t-success font-bold">จ่ายแล้ว</span>' : ""}</div><span class="text-xs font-extrabold t-accent">${formatBaht(c.perPerson)}</span></label>`).join("")}</div></div>
+    <div id="hpSplitBox" class="hidden apple-sub rounded-2xl p-3.5 space-y-2"><div class="text-[11px] font-bold t-muted">ติ๊กเลือกรายการบิลที่จะจ่ายในสลิปนี้:</div><div class="space-y-1.5">${categories.map((c) => `<label class="flex items-center justify-between gap-2 p-2.5 rounded-xl border ${c.paid ? "opacity-55" : "cursor-pointer"}" style="background: var(--card-bg); border-color: var(--card-border);"><div class="flex items-center gap-2 min-w-0"><input type="checkbox" value="${c.key}" data-amt="${c.perPerson}" class="hp-cat-cb w-4 h-4 accent-sky-400 flex-shrink-0" ${c.paid ? "disabled" : "checked"}><span class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background:${c.color};"></span><span class="text-xs font-semibold t-main truncate ${c.paid ? "line-through" : ""}">${c.displayLabel}</span>${c.paid ? '<span class="text-[9px] t-success font-bold flex-shrink-0">จ่ายแล้ว</span>' : ""}</div><span class="text-xs font-extrabold t-accent flex-shrink-0">${formatBaht(c.perPerson)}</span></label>`).join("")}</div></div>
     <div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between"><div><div class="text-xs font-bold t-accent">ยอดที่ต้องโอนรอบนี้</div><div id="hpSummarySub" class="text-[10px] t-muted">รวมทุกรายการที่ค้าง</div></div><div id="hpTotalPreview" class="text-2xl font-black t-accent">0 ฿</div></div>
     <div id="hpQrBox" class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5"><div id="hpQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm flex items-center justify-center [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div><div class="min-w-0 flex-1 space-y-1"><div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div><div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div><button id="hpCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลขพร้อมเพย์</button></div></div>
     <div id="hpSlipSection" class="space-y-2"><label class="block text-[11px] font-bold t-muted">📎 แนบสลิปโอนเงินของ ${member.name}:</label><input id="hpSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" /><div id="hpOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div><img id="hpSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" /><button id="hpConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันแนบสลิป &amp; บันทึกจ่ายบิล</button></div>
@@ -1937,7 +2078,7 @@ function openHousePaySheet(memberId) {
   const refreshTotals = () => {
     const { items, sum } = getSelection();
     const lumpEl = body.querySelector("#hpLumpList");
-    lumpEl.innerHTML = items.length === 0 ? `<div class="t-success font-bold text-center py-1">✅ จ่ายครบทุกหมวดในเดือนนี้แล้ว</div>` : items.map((c) => `<div class="flex items-center justify-between"><span class="flex items-center gap-1.5 t-main"><span class="w-2 h-2 rounded-full" style="background:${c.color};"></span>${c.label}</span><span class="font-bold t-main">${formatBaht(c.perPerson)}</span></div>`).join("") + `<div class="border-t pt-1.5 mt-1.5 flex items-center justify-between font-extrabold" style="border-color: var(--card-border);"><span class="t-accent">รวมทั้งหมด (${items.length} รายการ)</span><span class="t-accent">${formatBaht(sum)}</span></div>`;
+    lumpEl.innerHTML = items.length === 0 ? `<div class="t-success font-bold text-center py-1">✅ จ่ายครบทุกหมวดในเดือนนี้แล้ว</div>` : items.map((c) => `<div class="flex items-center justify-between gap-2"><span class="flex items-center gap-1.5 t-main min-w-0"><span class="w-2 h-2 rounded-full flex-shrink-0" style="background:${c.color};"></span><span class="truncate">${c.displayLabel}</span></span><span class="font-bold t-main flex-shrink-0">${formatBaht(c.perPerson)}</span></div>`).join("") + `<div class="border-t pt-1.5 mt-1.5 flex items-center justify-between font-extrabold" style="border-color: var(--card-border);"><span class="t-accent">รวมทั้งหมด (${items.length} รายการ)</span><span class="t-accent">${formatBaht(sum)}</span></div>`;
     body.querySelector("#hpSummarySub").textContent = items.length ? `รวม ${items.length} รายการที่เลือก` : "ไม่มียอดค้างชำระ";
     body.querySelector("#hpTotalPreview").textContent = formatBaht(sum);
     const hasPay = sum > 0;
@@ -2219,17 +2360,358 @@ function openSlipOcrSheet() {
 function openEditBillsSheet() {
   playMicroSound("tap");
   const b = state.monthData?.bills || {};
+  const elCfg = normalizeElectricConfig(state.monthData?.electricConfig, MEMBERS, state.monthKey);
   openSheet(
     "✏️ ตั้งยอดบิลประจำเดือน",
     `${BILL_CATEGORIES.map((c) => `<div><label class="text-[11px] t-muted">${c.label} (บาท)</label><input id="billInput_${c.key}" type="number" step="0.01" class="w-full apple-sub rounded-xl px-3 py-2 text-sm t-main outline-none mt-1" value="${Number(b[c.key]) || 0}" /></div>`).join("")}
+    <div class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <div class="text-xs font-bold t-warning">⚡ โหมดค่าไฟ Dynamic (${state.monthKey})</div>
+        <div class="text-[10px] t-muted">${elCfg.enabled ? "เปิดอยู่ • คำนวณฐานส่วนกลาง + Weight รายบุคคล" : "ปิดอยู่ • หารเท่ากันทุกคน"}</div>
+      </div>
+      <button id="editBillsOpenElectricBtn" type="button" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-warning flex-shrink-0">⚙️ ตั้งค่า Weight</button>
+    </div>
     <button id="saveBillsBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold mt-2">บันทึกยอดบิล ✓</button>`
   );
+  document.getElementById("editBillsOpenElectricBtn")?.addEventListener("click", openElectricConfigSheet);
   document.getElementById("saveBillsBtn")?.addEventListener("click", async () => {
     const nextBills = { ...b };
     BILL_CATEGORIES.forEach((c) => { nextBills[c.key] = parseFloat(document.getElementById(`billInput_${c.key}`).value) || 0; });
     playMicroSound("success"); closeSheet(); showIsland("อัปเดตยอดบิลเรียบร้อย", "🧾");
     await updateMonthField(state.monthKey, { bills: nextBills });
   });
+}
+
+function openElectricConfigSheet() {
+  playMicroSound("tap");
+  const curElectricBill = Number(state.monthData?.bills?.electric) || 0;
+  const draft = normalizeElectricConfig(state.monthData?.electricConfig, MEMBERS, state.monthKey);
+  const prevMonthKey = getPrevMonthKey(state.monthKey);
+  let draftBillTotal = curElectricBill;
+
+  openSheet(
+    "⚡ ตั้งค่าคิดค่าไฟแบบ Dynamic",
+    `<div class="space-y-3">
+      <!-- Master Toggle + Copy Prev Month -->
+      <div class="apple-sub rounded-2xl p-3 space-y-2.5 border" style="border-color: rgba(245, 158, 11, 0.35);">
+        <label class="flex items-center justify-between gap-3 cursor-pointer">
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold t-main">เปิดโหมดค่าไฟ Dynamic (Weight / Multiplier)</div>
+            <div class="text-[10px] t-muted">บันทึกแยกเฉพาะเดือน <strong>${state.monthKey}</strong> • ปิดเมื่อไหร่จะกลับไปหารเท่ากัน</div>
+          </div>
+          <input id="elEnabledCb" type="checkbox" class="w-5 h-5 accent-amber-400 flex-shrink-0" ${draft.enabled ? "checked" : ""} />
+        </label>
+        ${prevMonthKey ? `
+          <div class="flex items-center justify-between gap-2 pt-2 border-t" style="border-color: var(--card-border);">
+            <span class="text-[10px] t-muted">ใช้ค่า Weight เดิมจากเดือน ${prevMonthKey}</span>
+            <button id="elCopyPrevBtn" type="button" class="apple-sub px-2.5 py-1 rounded-xl text-[10px] font-bold t-accent active:scale-95 transition">📥 ดึงจากเดือนก่อน</button>
+          </div>` : ""}
+      </div>
+
+      <!-- Total Electric Bill -->
+      <div class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="text-xs font-bold t-main">💡 ยอดบิลค่าไฟเดือนนี้ (บาท)</div>
+          <div class="text-[10px] t-muted">แก้ยอดเพื่อจำลองหรืออัปเดตบิลจริงพร้อมกันได้</div>
+        </div>
+        <input id="elBillTotalInput" type="number" step="0.01" min="0" value="${draftBillTotal}" class="apple-sub rounded-xl px-2.5 py-1.5 text-base font-black t-warning w-28 text-right outline-none" />
+      </div>
+
+      <!-- Dynamic Controls Section -->
+      <div id="elDynamicControls" class="space-y-3">
+        <!-- Shared Base Section -->
+        <div class="apple-sub rounded-2xl p-3 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-extrabold t-main">🏠 ฐานส่วนกลาง (หารเท่ากันทุกคน)</span>
+            <span id="elBaseSummaryBadge" class="text-[10px] font-bold t-accent">0 ฿</span>
+          </div>
+          <div class="seg-2">
+            <div id="elBaseModePill" class="seg-2-pill"></div>
+            <button id="elBaseModePctBtn" type="button" class="seg-btn text-[11px]">% สัดส่วนบิล</button>
+            <button id="elBaseModeAmtBtn" type="button" class="seg-btn text-[11px]">฿ จำนวนคงที่</button>
+          </div>
+
+          <div id="elBasePctBox" class="space-y-2">
+            <div class="flex items-center gap-2">
+              <input id="elBasePctInput" type="number" step="1" min="0" max="100" value="${draft.basePercent}" class="w-24 apple-sub rounded-xl px-3 py-1.5 text-sm font-black t-accent outline-none text-center" />
+              <span class="text-xs font-bold t-muted">% ของบิลรวม</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${[0, 15, 20, 30, 50].map((pct) => `<button type="button" data-el-pct-preset="${pct}" class="apple-sub px-2.5 py-1 rounded-xl text-[10px] font-bold t-main active:scale-95 transition">${pct}%</button>`).join("")}
+            </div>
+          </div>
+
+          <div id="elBaseAmtBox" class="hidden space-y-1.5">
+            <div class="flex items-center gap-2">
+              <input id="elBaseAmtInput" type="number" step="0.01" min="0" value="${draft.baseAmount}" placeholder="เช่น 400" class="flex-1 apple-sub rounded-xl px-3 py-1.5 text-sm font-black t-accent outline-none" />
+              <span class="text-xs font-bold t-muted">บาท (ตู้เย็น/ไฟกลาง)</span>
+            </div>
+          </div>
+
+          <div id="elPoolBreakdownText" class="text-[10px] t-muted leading-relaxed"></div>
+        </div>
+
+        <!-- Per-Member Weights -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between gap-2 px-0.5">
+            <span class="text-xs font-extrabold t-main">⚖️ น้ำหนักการใช้ไฟรายบุคคล (Weight)</span>
+            <button id="elResetWeightsBtn" type="button" class="apple-sub px-2.5 py-1 rounded-xl text-[10px] font-bold t-muted active:scale-95 transition">↺ รีเซ็ต ×1</button>
+          </div>
+          <div id="elMembersWeightList" class="space-y-2"></div>
+        </div>
+      </div>
+
+      <!-- Exact Satang Verification Preview -->
+      <div id="elSummaryPreviewBox" class="apple-sub rounded-2xl p-3 space-y-1.5 border" style="border-color: var(--success);"></div>
+
+      <button id="elSaveConfigBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">💾 บันทึกการตั้งค่าค่าไฟเดือน ${state.monthKey}</button>
+    </div>`,
+    `เดือน ${formatMonthLabel(state.monthKey)} (${state.monthKey}) • ปัดเศษสตางค์ตรงบิลจริง`
+  );
+
+  const body = document.getElementById("sheetBody");
+  const enabledCb = body.querySelector("#elEnabledCb");
+  const billInput = body.querySelector("#elBillTotalInput");
+  const dynamicBox = body.querySelector("#elDynamicControls");
+  const baseModePill = body.querySelector("#elBaseModePill");
+  const baseModePctBtn = body.querySelector("#elBaseModePctBtn");
+  const baseModeAmtBtn = body.querySelector("#elBaseModeAmtBtn");
+  const basePctBox = body.querySelector("#elBasePctBox");
+  const baseAmtBox = body.querySelector("#elBaseAmtBox");
+  const basePctInput = body.querySelector("#elBasePctInput");
+  const baseAmtInput = body.querySelector("#elBaseAmtInput");
+  const membersListEl = body.querySelector("#elMembersWeightList");
+  const summaryBox = body.querySelector("#elSummaryPreviewBox");
+
+  const escapeAttr = (s = "") => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
+  const syncBaseModeUI = () => {
+    const isPct = draft.baseMode !== "amount";
+    baseModePill.style.transform = isPct ? "translateX(0%)" : "translateX(100%)";
+    baseModePctBtn.style.color = isPct ? "var(--accent-text)" : "var(--text-sub)";
+    baseModeAmtBtn.style.color = !isPct ? "var(--accent-text)" : "var(--text-sub)";
+    basePctBox.classList.toggle("hidden", !isPct);
+    baseAmtBox.classList.toggle("hidden", isPct);
+  };
+
+  const renderMemberWeightCards = () => {
+    membersListEl.innerHTML = MEMBERS.map((m) => {
+      const w = draft.weights[m.id] ?? 1;
+      const note = draft.notes[m.id] || "";
+      return `
+        <div class="apple-sub rounded-2xl p-3 space-y-2" data-el-member-card="${m.id}">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-extrabold t-main">${m.emoji} ${m.name}</div>
+              <div class="text-[10px] t-muted" data-el-member-sub="${m.id}">กำลังคำนวณ...</div>
+            </div>
+            <div class="text-right flex-shrink-0">
+              <div class="text-sm font-black t-accent" data-el-member-amt="${m.id}">0 ฿</div>
+              <div class="text-[9px] font-bold" data-el-member-delta="${m.id}"></div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-el-step="${m.id}:-0.25" class="apple-sub w-8 h-8 rounded-xl text-sm font-black t-main active:scale-90 transition">−</button>
+            <input type="number" step="0.05" min="0" value="${w}" data-el-weight-input="${m.id}" class="flex-1 apple-sub rounded-xl px-2.5 py-1.5 text-center text-xs font-black t-warning outline-none" />
+            <button type="button" data-el-step="${m.id}:0.25" class="apple-sub w-8 h-8 rounded-xl text-sm font-black t-main active:scale-90 transition">+</button>
+          </div>
+          <div class="flex flex-wrap gap-1">
+            ${ELECTRIC_WEIGHT_PRESETS.map((p) => `
+              <button type="button" data-el-preset="${m.id}:${p.value}" class="px-2 py-1 rounded-lg text-[10px] font-bold transition active:scale-95 ${Math.abs(w - p.value) < 0.001 ? "btn-accent" : "apple-sub t-muted"}">${p.short}</button>`).join("")}
+          </div>
+          <input type="text" data-el-note-input="${m.id}" value="${escapeAttr(note)}" placeholder="หมายเหตุ (เช่น เปิดแอร์ / ไม่อยู่ 7 วัน)" class="w-full apple-sub rounded-xl px-2.5 py-1.5 text-[11px] t-main outline-none" />
+        </div>`;
+    }).join("");
+
+    membersListEl.querySelectorAll("[data-el-step]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        playMicroSound("tap");
+        const [mid, deltaStr] = btn.getAttribute("data-el-step").split(":");
+        const next = Math.max(0, Math.round(((Number(draft.weights[mid]) || 0) + Number(deltaStr)) * 100) / 100);
+        draft.weights[mid] = next;
+        const inp = membersListEl.querySelector(`[data-el-weight-input="${mid}"]`);
+        if (inp) inp.value = next;
+        syncPresetHighlight(mid);
+        refreshPreview();
+      });
+    });
+
+    membersListEl.querySelectorAll("[data-el-weight-input]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const mid = inp.getAttribute("data-el-weight-input");
+        const parsed = parseFloat(inp.value);
+        draft.weights[mid] = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) / 100 : 0;
+        syncPresetHighlight(mid);
+        refreshPreview();
+      });
+    });
+
+    membersListEl.querySelectorAll("[data-el-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        playMicroSound("tap");
+        const [mid, valStr] = btn.getAttribute("data-el-preset").split(":");
+        const val = Number(valStr);
+        draft.weights[mid] = val;
+        const inp = membersListEl.querySelector(`[data-el-weight-input="${mid}"]`);
+        if (inp) inp.value = val;
+        syncPresetHighlight(mid);
+        refreshPreview();
+      });
+    });
+
+    membersListEl.querySelectorAll("[data-el-note-input]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const mid = inp.getAttribute("data-el-note-input");
+        draft.notes[mid] = inp.value;
+      });
+    });
+  };
+
+  const syncPresetHighlight = (mid) => {
+    const w = Number(draft.weights[mid]) || 0;
+    membersListEl.querySelectorAll(`[data-el-preset^="${mid}:"]`).forEach((btn) => {
+      const val = Number(btn.getAttribute("data-el-preset").split(":")[1]);
+      const active = Math.abs(w - val) < 0.001;
+      btn.className = `px-2 py-1 rounded-lg text-[10px] font-bold transition active:scale-95 ${active ? "btn-accent" : "apple-sub t-muted"}`;
+    });
+  };
+
+  const refreshPreview = () => {
+    draft.enabled = Boolean(enabledCb.checked);
+    draftBillTotal = Math.max(0, parseFloat(billInput.value) || 0);
+    draft.basePercent = Math.min(100, Math.max(0, parseFloat(basePctInput.value) || 0));
+    draft.baseAmount = Math.max(0, parseFloat(baseAmtInput.value) || 0);
+
+    dynamicBox.classList.toggle("opacity-50", !draft.enabled);
+    dynamicBox.classList.toggle("pointer-events-none", !draft.enabled);
+    syncBaseModeUI();
+
+    const result = calculateElectricSplit(draftBillTotal, draft, MEMBERS, state.monthKey);
+
+    const baseBadge = body.querySelector("#elBaseSummaryBadge");
+    const poolText = body.querySelector("#elPoolBreakdownText");
+    if (baseBadge) baseBadge.textContent = `${formatBaht(result.sharedBaseTotal)} (${result.effectiveBasePercent}%)`;
+    if (poolText) {
+      const perBase = MEMBERS.length > 0 ? Math.round((result.sharedBaseTotal / MEMBERS.length) * 100) / 100 : 0;
+      poolText.innerHTML = result.allWeightsZero && result.enabled
+        ? `⚠️ Weight ทุกคนเป็น 0 ระบบจะหารส่วนแปรผัน (${formatBaht(result.variableTotal)}) เท่ากันอัตโนมัติ`
+        : `🔵 ฐานส่วนกลาง <strong>${formatBaht(result.sharedBaseTotal)}</strong> (~${formatBaht(perBase)}/คน) • 🟠 ส่วนแปรผัน <strong>${formatBaht(result.variableTotal)}</strong> (Weight รวม ${result.totalWeight})`;
+    }
+
+    result.shares.forEach((sh) => {
+      const amtEl = membersListEl.querySelector(`[data-el-member-amt="${sh.memberId}"]`);
+      const subEl = membersListEl.querySelector(`[data-el-member-sub="${sh.memberId}"]`);
+      const deltaEl = membersListEl.querySelector(`[data-el-member-delta="${sh.memberId}"]`);
+      if (amtEl) amtEl.textContent = formatBaht(sh.amount);
+      if (subEl) {
+        const satangTag = sh.roundingSatangApplied > 0 ? " • ปัด +0.01฿" : "";
+        subEl.textContent = result.enabled
+          ? `ฐาน ${formatBaht(sh.baseAmount)} + แปรผัน ${formatBaht(sh.variableAmount)} (${sh.percentOfBill}%)${satangTag}`
+          : `หารเท่ากัน (${sh.percentOfBill}%)${satangTag}`;
+      }
+      if (deltaEl) {
+        const diff = Math.round((sh.amount - result.equalShare) * 100) / 100;
+        if (!result.enabled || Math.abs(diff) < 0.01) {
+          deltaEl.textContent = "เท่าค่าเฉลี่ย";
+          deltaEl.className = "text-[9px] font-bold t-muted";
+        } else if (diff > 0) {
+          deltaEl.textContent = `+${formatBaht(diff)} จากหารเท่า`;
+          deltaEl.className = "text-[9px] font-bold t-warning";
+        } else {
+          deltaEl.textContent = `-${formatBaht(Math.abs(diff))} จากหารเท่า`;
+          deltaEl.className = "text-[9px] font-bold t-success";
+        }
+      }
+    });
+
+    summaryBox.innerHTML = `
+      <div class="flex items-center justify-between text-xs">
+        <span class="t-muted">โหมดเดือน ${state.monthKey}:</span>
+        <strong class="${result.enabled ? "t-warning" : "t-muted"}">${result.enabled ? "⚡ Dynamic (Weight)" : "⚖️ หารเท่ากัน"}</strong>
+      </div>
+      <div class="flex items-center justify-between text-xs">
+        <span class="t-muted">ยอดบิลจริง vs ผลรวมรายบุคคล:</span>
+        <strong class="t-main">${formatBaht(result.totalBill)} = ${formatBaht(result.sumAllocated)}</strong>
+      </div>
+      <div class="text-[11px] font-extrabold t-success pt-1 border-t" style="border-color: var(--card-border);">
+        ${result.isExactMatch ? "✅ ปัดเศษสตางค์ลงตัวตรงบิลจริง 100% (คลาดเคลื่อน 0.00 ฿)" : "⚠️ ยอดไม่ตรง กรุณาตรวจสอบ"}
+      </div>`;
+  };
+
+  enabledCb.addEventListener("change", () => { playMicroSound("tap"); refreshPreview(); });
+  billInput.addEventListener("input", refreshPreview);
+  basePctInput.addEventListener("input", refreshPreview);
+  baseAmtInput.addEventListener("input", refreshPreview);
+
+  baseModePctBtn.addEventListener("click", () => { playMicroSound("tap"); draft.baseMode = "percent"; refreshPreview(); });
+  baseModeAmtBtn.addEventListener("click", () => { playMicroSound("tap"); draft.baseMode = "amount"; refreshPreview(); });
+
+  body.querySelectorAll("[data-el-pct-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      playMicroSound("tap");
+      const val = Number(btn.getAttribute("data-el-pct-preset"));
+      draft.baseMode = "percent";
+      draft.basePercent = val;
+      basePctInput.value = val;
+      refreshPreview();
+    });
+  });
+
+  body.querySelector("#elResetWeightsBtn")?.addEventListener("click", () => {
+    playMicroSound("tap");
+    MEMBERS.forEach((m) => { draft.weights[m.id] = 1; });
+    renderMemberWeightCards();
+    refreshPreview();
+    showIsland("รีเซ็ต Weight ทุกคนเป็น ×1 แล้ว", "↺");
+  });
+
+  body.querySelector("#elCopyPrevBtn")?.addEventListener("click", async () => {
+    playMicroSound("tap");
+    try {
+      const prevCfg = await getMonthElectricConfig(prevMonthKey);
+      if (!prevCfg) {
+        return showIsland(`ไม่พบการตั้งค่าค่าไฟของเดือน ${prevMonthKey}`, "ℹ️");
+      }
+      draft.enabled = prevCfg.enabled;
+      draft.baseMode = prevCfg.baseMode;
+      draft.basePercent = prevCfg.basePercent;
+      draft.baseAmount = prevCfg.baseAmount;
+      MEMBERS.forEach((m) => {
+        draft.weights[m.id] = prevCfg.weights[m.id] ?? 1;
+        draft.notes[m.id] = prevCfg.notes[m.id] || "";
+      });
+      enabledCb.checked = draft.enabled;
+      basePctInput.value = draft.basePercent;
+      baseAmtInput.value = draft.baseAmount;
+      renderMemberWeightCards();
+      refreshPreview();
+      showIsland(`ดึงการตั้งค่าค่าไฟจากเดือน ${prevMonthKey} เรียบร้อย`, "📥");
+    } catch (_) {
+      showIsland("ไม่สามารถดึงข้อมูลเดือนก่อนได้", "⚠️");
+    }
+  });
+
+  body.querySelector("#elSaveConfigBtn").addEventListener("click", async () => {
+    const nextConfig = normalizeElectricConfig({ ...draft, monthKey: state.monthKey }, MEMBERS, state.monthKey);
+    const nextElectricBill = Math.max(0, Math.round((parseFloat(billInput.value) || 0) * 100) / 100);
+    const tasks = [saveElectricConfig(state.monthKey, nextConfig)];
+    if (Math.abs(nextElectricBill - curElectricBill) >= 0.005) {
+      const nextBills = { ...(state.monthData?.bills || {}), electric: nextElectricBill };
+      tasks.push(updateMonthField(state.monthKey, { bills: nextBills }));
+    }
+    playMicroSound("success");
+    closeSheet();
+    showIsland(
+      nextConfig.enabled
+        ? `บันทึกค่าไฟ Dynamic เดือน ${state.monthKey} แล้ว`
+        : `บันทึกปิดโหมดค่าไฟ Dynamic เดือน ${state.monthKey} แล้ว`,
+      "⚡"
+    );
+    await Promise.all(tasks);
+  });
+
+  renderMemberWeightCards();
+  refreshPreview();
 }
 
 function openAchievementsSheet() {
@@ -2334,6 +2816,7 @@ function bindEvents() {
   document.getElementById("homeTileBills")?.addEventListener("click", () => switchTab("bills"));
   document.getElementById("homeTileFuel")?.addEventListener("click", () => switchTab("fuel"));
   document.getElementById("editBillsBtn")?.addEventListener("click", openEditBillsSheet);
+  [document.getElementById("openElectricConfigBtn"), document.getElementById("moreElectricBtn")].forEach((el) => el?.addEventListener("click", openElectricConfigSheet));
   document.getElementById("openPaySheetBtn")?.addEventListener("click", () => openHousePaySheet(state.currentUserId));
   document.getElementById("toggleBillBreakdownBtn")?.addEventListener("click", () => {
     state.billsExpanded = !state.billsExpanded;

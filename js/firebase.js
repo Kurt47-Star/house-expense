@@ -4,9 +4,14 @@ import {
   getDatabase,
   ref,
   onValue,
+  get,
   set,
   update
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import {
+  createDefaultElectricConfig,
+  normalizeElectricConfig
+} from "./electric.js";
 
 // ==========================================================================
 // 1. CONFIGURATION KEYS (ใส่ค่า firebaseConfig ของหมอให้ครบ)
@@ -93,6 +98,7 @@ export function createDefaultMonthData(monthKey) {
     fundDeposits: [],
     fundWithdrawals: [],
     internetRollover: { enabled: false, prevAmount: 0, currentAmount: 0, prevLabel: "พ.ย.", dueDay: 28 },
+    electricConfig: createDefaultElectricConfig(MEMBERS, monthKey),
     vendorPayouts: {
       rent: { paid: false, amount: 0, date: "", time: "", slipUrl: "" },
       water: { paid: false, amount: 0, date: "", time: "", slipUrl: "" },
@@ -319,6 +325,7 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
       prevLabel: "พ.ย.",
       dueDay: 28
     },
+    electricConfig: normalizeElectricConfig(newNode?.electricConfig, MEMBERS, monthKey),
     vendorPayouts: {
       ...base.vendorPayouts,
       ...(newNode?.vendorPayouts || {})
@@ -381,6 +388,23 @@ export async function subscribeHouseGlobal(onChange) {
 
 export async function updateMonthField(monthKey, partialData) {
   await update(ref(db, `house_months/${monthKey}`), partialData);
+}
+
+export async function saveElectricConfig(monthKey, rawConfig) {
+  const normalized = normalizeElectricConfig(
+    { ...rawConfig, monthKey, updatedAt: new Date().toISOString() },
+    MEMBERS,
+    monthKey
+  );
+  await update(ref(db, `house_months/${monthKey}`), { electricConfig: normalized });
+  return normalized;
+}
+
+export async function getMonthElectricConfig(monthKey) {
+  if (!monthKey) return null;
+  const snap = await get(ref(db, `house_months/${monthKey}/electricConfig`));
+  if (!snap.exists()) return null;
+  return normalizeElectricConfig(snap.val(), MEMBERS, monthKey);
 }
 
 export async function updateGlobalField(partialData) {
