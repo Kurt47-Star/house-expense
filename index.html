@@ -120,12 +120,12 @@
         </div>
 
         <!-- House Routines Smart Banner -->
-        <div id="homeRoutinesCard" class="glass-card p-4 space-y-2.5">
+        <div id="homeRoutinesCard" class="glass-card p-3.5 space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-bold t-muted">📅 กิจวัตร &amp; เวรประจำบ้าน</span>
-            <button id="openDutySettingsBtn" type="button" class="px-2.5 py-1 rounded-full text-[10px] font-bold active:scale-95 transition" style="background: var(--accent-soft); color: var(--accent);">⚙️ ตั้งค่าเวร</button>
+            <span class="text-xs font-bold t-muted">📅 เวรประจำบ้าน</span>
+            <span id="homeWeekBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full apple-sub t-accent">สัปดาห์ที่ 1</span>
           </div>
-          <div id="homeRoutinesList" class="space-y-2.5"></div>
+          <div id="homeRoutinesList" class="space-y-2"></div>
         </div>
 
         <!-- Weekly Shared Fund Summary Card on Home -->
@@ -133,62 +133,58 @@
 
         <!-- Compact Jump Tiles (Bills & Fuel) -->
         <div class="grid grid-cols-2 gap-3">
-          <button id="homeTileBills" type="button" class="glass-card p-3.5 text-left space-y-1.5 active:scale-[0.97] transition">
+          <button id="homeTileBills" type="button" class="glass-card p-3.5 text-left space-y-1 active:scale-[0.97] transition">
             <div class="flex items-center justify-between">
               <span class="text-xl">🧾</span>
-              <span class="text-[10px] font-bold t-accent">ดูบิล ›</span>
+              <span class="text-[10px] font-bold t-accent">จ่ายบิล ›</span>
             </div>
-            <div class="text-xs font-bold t-main">บิลค่าบ้านเดือนนี้</div>
+            <div class="text-xs font-bold t-main">บิลบ้าน</div>
             <div id="homeTileBillsAmt" class="text-lg font-black t-accent">0 ฿</div>
             <div id="homeTileBillsSub" class="text-[10px] t-muted truncate">กำลังโหลด...</div>
           </button>
 
-          <button id="homeTileFuel" type="button" class="glass-card p-3.5 text-left space-y-1.5 active:scale-[0.97] transition">
+          <button id="homeTileFuel" type="button" class="glass-card p-3.5 text-left space-y-1 active:scale-[0.97] transition">
             <div class="flex items-center justify-between">
               <span class="text-xl">⛽</span>
-              <span class="text-[10px] font-bold t-warning">ไปปั๊ม ›</span>
+              <span class="text-[10px] font-bold t-warning">ค่าน้ำมัน ›</span>
             </div>
-            <div class="text-xs font-bold t-main">หารค่าน้ำมัน</div>
-            <div id="homeTileFuelAmt" class="text-lg font-black t-warning">0%</div>
+            <div class="text-xs font-bold t-main">น้ำมันสัปดาห์นี้</div>
+            <div id="homeTileFuelAmt" class="text-lg font-black t-warning">-</div>
             <div id="homeTileFuelSub" class="text-[10px] t-muted truncate">กำลังโหลด...</div>
           </button>
         </div>
       </section>
 
       <!-- ==================== TAB 2: บิลบ้าน (HOUSE BILLS) ==================== -->
-      <section id="view-bills" class="hidden space-y-4 stagger-in">
-        <div class="hero-card p-5 space-y-3">
-          <div class="flex items-start justify-between gap-2">
+      <section id="view-bills" class="hidden space-y-3.5 stagger-in">
+        <div class="hero-card p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
             <div>
-              <div class="text-xs font-semibold t-muted">🏠 ค่าใช้จ่ายประจำบ้าน (<span class="month-inline">ธ.ค. 2026</span>)</div>
-              <div class="text-3xl font-black t-main mt-1" id="billsPerPersonHero">0 <span class="text-sm font-semibold t-accent">฿/คน</span></div>
-              <div id="billsTotalSub" class="text-[11px] t-muted mt-0.5">รวมทั้งบ้าน 0 ฿ • หาร 4 คน</div>
+              <div class="text-xs font-semibold t-muted">🏠 บิลบ้าน (<span class="month-inline">ธ.ค. 2026</span>)</div>
+              <div class="text-3xl font-black t-main mt-0.5" id="billsPerPersonHero">0 <span class="text-sm font-semibold t-accent">฿/คน</span></div>
+              <div id="billsTotalSub" class="text-[11px] t-muted mt-0.5">รวมทั้งบ้าน 0 ฿</div>
             </div>
-            <div class="flex flex-col items-end gap-1.5">
-              <button id="editBillsBtn" type="button" class="text-[10px] font-bold px-2.5 py-1 rounded-full active:scale-95 transition" style="background: var(--accent-soft); color: var(--accent);">✏️ ตั้งยอดบิล</button>
-              <button id="openElectricConfigBtn" type="button" class="text-[10px] font-bold px-2.5 py-1 rounded-full active:scale-95 transition" style="background: rgba(245, 158, 11, 0.18); color: var(--warning);">⚡ ไฟ Dynamic</button>
-              <button id="openPaySheetBtn" type="button" class="btn-accent text-[10px] font-bold px-2.5 py-1 rounded-full">🧾 แนบสลิป OCR</button>
-            </div>
+            <button id="openPaySheetBtn" type="button" class="btn-accent text-xs font-bold px-3.5 py-2.5 rounded-2xl flex-shrink-0">🧾 จ่ายบิล</button>
           </div>
 
           <button id="toggleBillBreakdownBtn" type="button" class="w-full apple-sub py-2 px-3 rounded-xl text-xs font-bold t-main flex items-center justify-between active:scale-[0.98] transition">
-            <span>ดูรายละเอียดบิล (4 รายการ)</span>
+            <span>รายละเอียด 4 หมวด</span>
             <span id="billBreakdownArrow" class="transition-transform">▾</span>
           </button>
 
           <div id="billBreakdownList" class="hidden grid grid-cols-2 gap-2 pt-1"></div>
         </div>
 
-        <div id="electricDynamicCard"></div>
+        <div id="electricDynamicCard" class="hidden"></div>
 
-        <div class="glass-card p-3 flex flex-wrap items-center justify-between gap-2">
-          <span class="text-[11px] font-bold t-muted">สีสถานะ 4 หมวด:</span>
+        <div class="glass-card px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <span class="text-[10px] font-bold t-muted">หมวดบิล:</span>
           <div id="billsLegendRow" class="flex flex-wrap gap-2"></div>
         </div>
 
         <div class="space-y-2.5">
           <div class="px-1 flex items-center justify-between">
-            <span class="text-xs font-bold t-muted">👥 สถานะรายบุคคล (แตะจุดสีเพื่อดูยอด)</span>
+            <span class="text-xs font-bold t-muted">👥 สถานะสมาชิก</span>
             <span class="text-[10px] t-muted">✓ = จ่ายแล้ว</span>
           </div>
           <div id="billsMembersList" class="space-y-2.5"></div>
@@ -196,7 +192,7 @@
       </section>
 
       <!-- ==================== TAB 3: กองกลาง (SHARED FUND) ==================== -->
-      <section id="view-fund" class="hidden space-y-4 stagger-in">
+      <section id="view-fund" class="hidden space-y-3.5 stagger-in">
         <div class="grid grid-cols-3 gap-2.5">
           <div class="glass-card p-3 text-center space-y-0.5">
             <div class="text-[10px] font-semibold t-muted">🏦 กองกลาง</div>
@@ -215,9 +211,9 @@
         <!-- 3-Way Segmented Control: Weekly FIRST, Settlement SECOND, History THIRD -->
         <div class="seg-3">
           <div id="fundSegPill" class="seg-3-pill"></div>
-          <button id="fundTab-weekly" data-fund-tab="weekly" type="button" class="seg-btn truncate" style="color: var(--accent-text); font-size: 11px;">📅 ยอดรายสัปดาห์</button>
+          <button id="fundTab-weekly" data-fund-tab="weekly" type="button" class="seg-btn truncate" style="color: var(--accent-text); font-size: 11px;">📅 รายสัปดาห์</button>
           <button id="fundTab-settle" data-fund-tab="settle" type="button" class="seg-btn t-muted truncate" style="font-size: 11px;">⚖️ เคลียร์ยอด</button>
-          <button id="fundTab-history" data-fund-tab="history" type="button" class="seg-btn t-muted truncate" style="font-size: 11px;">📋 ประวัติ &amp; กราฟ</button>
+          <button id="fundTab-history" data-fund-tab="history" type="button" class="seg-btn t-muted truncate" style="font-size: 11px;">📋 ประวัติ</button>
         </div>
 
         <div id="fundView-weekly" class="space-y-3"></div>
@@ -225,7 +221,7 @@
         <div id="fundView-history" class="hidden space-y-3">
           <div class="glass-card p-4 space-y-3">
             <div class="flex items-center justify-between">
-              <span class="text-xs font-bold t-main">📊 สัดส่วนยอดเดือนนี้</span>
+              <span class="text-xs font-bold t-main">📊 สัดส่วนเดือนนี้</span>
               <span id="fundDonutTotal" class="text-xs font-black t-accent">0 ฿</span>
             </div>
             <div class="relative h-44 w-full flex items-center justify-center">
@@ -233,18 +229,18 @@
             </div>
           </div>
           <div class="glass-card p-4 space-y-2.5">
-            <div class="text-xs font-bold t-main">📋 รายการสำรองจ่าย &amp; เคลียร์ยอด</div>
+            <div class="text-xs font-bold t-main">📋 ประวัติรายการ</div>
             <div id="fundHistoryList" class="space-y-2"></div>
           </div>
         </div>
       </section>
 
       <!-- ==================== TAB 4: น้ำมัน (WEEKLY FUEL) ==================== -->
-      <section id="view-fuel" class="hidden space-y-4 stagger-in">
-        <div id="fuelMainCard" class="hero-card p-5 space-y-4"></div>
+      <section id="view-fuel" class="hidden space-y-3.5 stagger-in">
+        <div id="fuelMainCard" class="hero-card p-4 space-y-3.5"></div>
         <div class="space-y-2.5">
           <div class="px-1 flex items-center justify-between">
-            <span class="text-xs font-bold t-muted">👥 แตะชื่อสมาชิกเพื่อโอน / แนบสลิป</span>
+            <span class="text-xs font-bold t-muted">👥 สถานะสมาชิก</span>
             <span id="fuelPerPersonBadge" class="text-[11px] font-bold t-accent">0 ฿ / คน</span>
           </div>
           <div id="fuelMembersGrid" class="grid grid-cols-2 gap-2.5"></div>
@@ -252,19 +248,74 @@
       </section>
 
       <!-- ==================== TAB 4.5: บัญชีจริง (REAL BANK) ==================== -->
-      <section id="view-bank" class="hidden space-y-4 stagger-in"></section>
+      <section id="view-bank" class="hidden space-y-3.5 stagger-in"></section>
 
-      <!-- ==================== TAB 5: เพิ่มเติม (MORE) ==================== -->
+      <!-- ==================== TAB 5: ตั้งค่า (SETTINGS) ==================== -->
       <section id="view-more" class="hidden space-y-4 stagger-in">
-        <div class="px-1 text-xs font-bold t-muted">⚙️ เครื่องมือ, Cosmetic &amp; ตั้งค่า</div>
+        <div class="px-1 text-xs font-bold t-muted">🛠️ ตั้งค่าตัวเลข &amp; ระบบบ้าน (<span class="month-inline">ธ.ค. 2026</span>)</div>
 
         <div class="glass-card overflow-hidden divide-y" style="border-color: var(--card-border);">
+          <button id="moreEditBillsBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🧾</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">ตั้งยอดบิลประจำเดือน</div>
+                <div id="moreBillsSub" class="text-[11px] t-muted">ค่าเช่า ค่าน้ำ ค่าไฟ ค่าเน็ต</div>
+              </div>
+            </div>
+            <span class="t-muted text-lg">›</span>
+          </button>
+
           <button id="moreElectricBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
             <div class="flex items-center gap-3">
               <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: rgba(245, 158, 11, 0.18);">⚡</span>
               <div class="text-left">
-                <div class="text-sm font-bold t-main">คิดค่าไฟแบบ Dynamic (Weight / Multiplier)</div>
-                <div id="moreElectricSub" class="text-[11px] t-muted">ตั้งค่าฐานส่วนกลาง + ตัวคูณรายบุคคลแยกตามเดือน</div>
+                <div class="text-sm font-bold t-main">ค่าไฟแบบ Dynamic (Weight)</div>
+                <div id="moreElectricSub" class="text-[11px] t-muted">ฐานส่วนกลาง + ตัวคูณรายคนแยกตามเดือน</div>
+              </div>
+            </div>
+            <span class="t-muted text-lg">›</span>
+          </button>
+
+          <button id="moreRolloverBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🌐</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">ทบยอดเน็ต AIS Fibre</div>
+                <div id="moreRolloverSub" class="text-[11px] t-muted">รวมยอดค้างเดือนก่อนกับเดือนนี้</div>
+              </div>
+            </div>
+            <span class="t-muted text-lg">›</span>
+          </button>
+
+          <button id="moreFundRateBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">💎</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">ยอดเก็บกองกลางรายสัปดาห์</div>
+                <div id="moreFundRateSub" class="text-[11px] t-muted">150 ฿ / คน / สัปดาห์</div>
+              </div>
+            </div>
+            <span class="t-muted text-lg">›</span>
+          </button>
+
+          <button id="moreFuelConfigBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: rgba(245, 158, 11, 0.18);">⛽</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">ตั้งยอดค่าน้ำมันรายสัปดาห์</div>
+                <div id="moreFuelConfigSub" class="text-[11px] t-muted">กำหนดยอดและเปิด-ปิดรอบสัปดาห์ 1–4</div>
+              </div>
+            </div>
+            <span class="t-muted text-lg">›</span>
+          </button>
+
+          <button id="moreBankInfoBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
+            <div class="flex items-center gap-3">
+              <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🏦</span>
+              <div class="text-left">
+                <div class="text-sm font-bold t-main">บัญชีเจ้าของบ้าน &amp; รหัส AIS Fibre</div>
+                <div id="moreBankInfoSub" class="text-[11px] t-muted">แก้ไขชื่อ ธนาคาร และเลขบัญชี</div>
               </div>
             </div>
             <span class="t-muted text-lg">›</span>
@@ -275,18 +326,22 @@
               <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">📅</span>
               <div class="text-left">
                 <div class="text-sm font-bold t-main">ตั้งค่าเวร &amp; กิจวัตรประจำบ้าน</div>
-                <div id="moreRoutineSub" class="text-[11px] t-muted">กำหนดวันแจ้งเตือนและเรียงลำดับคิวคนทำ</div>
+                <div id="moreRoutineSub" class="text-[11px] t-muted">กำหนดวันและลำดับคิว</div>
               </div>
             </div>
             <span class="t-muted text-lg">›</span>
           </button>
+        </div>
 
+        <div class="px-1 text-xs font-bold t-muted">🎨 โปรไฟล์ &amp; การแสดงผล</div>
+
+        <div class="glass-card overflow-hidden divide-y" style="border-color: var(--card-border);">
           <button id="moreAchBtn" type="button" class="w-full p-3.5 flex items-center justify-between active:opacity-75 transition">
             <div class="flex items-center gap-3">
               <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🏆</span>
               <div class="text-left">
-                <div class="text-sm font-bold t-main">ความสำเร็จ &amp; รางวัล (Achievements)</div>
-                <div id="moreAchSub" class="text-[11px] t-muted">ปลดล็อกกรอบอวตารและเอฟเฟกต์พิเศษ</div>
+                <div class="text-sm font-bold t-main">ความสำเร็จ &amp; รางวัล</div>
+                <div id="moreAchSub" class="text-[11px] t-muted">ปลดล็อกกรอบอวตารและเอฟเฟกต์</div>
               </div>
             </div>
             <span class="t-muted text-lg">›</span>
@@ -296,7 +351,7 @@
             <div class="flex items-center gap-3">
               <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🎨</span>
               <div class="text-left">
-                <div class="text-sm font-bold t-main">Cosmetic Studio (16 ธีม • Light/Dark • Glass)</div>
+                <div class="text-sm font-bold t-main">Cosmetic Studio</div>
                 <div id="moreThemeSub" class="text-[11px] t-muted">Deep Ocean • Dark Mode • Liquid Glass</div>
               </div>
             </div>
@@ -307,8 +362,8 @@
             <div class="flex items-center gap-3">
               <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">👤</span>
               <div class="text-left">
-                <div class="text-sm font-bold t-main">สลับโปรไฟล์สมาชิก ("คุณคือใคร?")</div>
-                <div id="moreMemberSub" class="text-[11px] t-muted">จำตัวตนแยกตามอุปกรณ์เครื่องนี้</div>
+                <div class="text-sm font-bold t-main">สลับโปรไฟล์สมาชิก</div>
+                <div id="moreMemberSub" class="text-[11px] t-muted">จำตัวตนแยกตามเครื่องนี้</div>
               </div>
             </div>
             <span class="t-muted text-lg">›</span>
@@ -318,8 +373,8 @@
             <div class="flex items-center gap-3">
               <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🔊</span>
               <div class="text-left">
-                <div class="text-sm font-bold t-main">เสียง Micro-Sound &amp; สั่น Haptic</div>
-                <div class="text-[11px] t-muted">เสียงสัมผัสสไตล์ Apple (Web Audio API)</div>
+                <div class="text-sm font-bold t-main">เสียง &amp; สั่น Haptic</div>
+                <div class="text-[11px] t-muted">เสียงสัมผัสปุ่ม</div>
               </div>
             </div>
             <button id="moreSoundBtn" type="button" class="btn-accent px-3 py-1 rounded-full text-[11px] font-bold">เปิดอยู่</button>
@@ -329,8 +384,8 @@
             <div class="flex items-center gap-3">
               <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🔋</span>
               <div class="text-left">
-                <div class="text-sm font-bold t-main">โหมดประหยัดพลังงาน (Lite Mode)</div>
-                <div class="text-[11px] t-muted">ปิด Canvas พื้นหลัง &amp; ลด Blur บนเครื่องสเปกเบา</div>
+                <div class="text-sm font-bold t-main">โหมดประหยัดพลังงาน (Lite)</div>
+                <div class="text-[11px] t-muted">ลดเอฟเฟกต์พื้นหลัง</div>
               </div>
             </div>
             <button id="moreLiteBtn" type="button" class="apple-sub px-3 py-1 rounded-full text-[11px] font-bold t-muted">ปิดอยู่</button>
@@ -340,8 +395,8 @@
             <div class="flex items-center gap-3">
               <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🚀</span>
               <div class="text-left">
-                <div class="text-sm font-bold t-main">เล่นหน้าโหลด Splash Screen อีกรอบ</div>
-                <div class="text-[11px] t-muted">โลโก้และสีเปลี่ยนตามธีม &amp; โหมดปัจจุบัน</div>
+                <div class="text-sm font-bold t-main">เล่นหน้าโหลด Splash</div>
+                <div class="text-[11px] t-muted">ดูหน้าต้อนรับตามธีมปัจจุบัน</div>
               </div>
             </div>
             <span class="t-muted text-lg">›</span>
@@ -351,8 +406,8 @@
             <div class="flex items-center gap-3">
               <span class="w-9 h-9 rounded-2xl flex items-center justify-center text-lg" style="background: var(--accent-soft);">🧭</span>
               <div class="text-left">
-                <div class="text-sm font-bold t-main">คู่มือแนะนำ (Spotlight Tour)</div>
-                <div class="text-[11px] t-muted">ชี้ตำแหน่งแต่ละส่วนแบบใสคมชัดไม่เบลอ</div>
+                <div class="text-sm font-bold t-main">คู่มือแนะนำ</div>
+                <div class="text-[11px] t-muted">แนะนำการใช้งานเบื้องต้น</div>
               </div>
             </div>
             <span class="t-muted text-lg">›</span>
@@ -408,7 +463,7 @@
         </button>
         <button id="dock-more" data-tab="more" type="button" class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition active:scale-90">
           <span class="text-base leading-none">⚙️</span>
-          <span class="text-[9px] font-bold mt-1">เพิ่มเติม</span>
+          <span class="text-[9px] font-bold mt-1">ตั้งค่า</span>
         </button>
       </div>
     </nav>
