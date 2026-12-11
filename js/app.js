@@ -975,17 +975,21 @@ function renderBillsTab() {
 
     elCard.querySelector("#cardElectricConfigBtn")?.addEventListener("click", openElectricConfigSheet);
     elCard.querySelector("#quickToggleElectricBtn")?.addEventListener("click", async () => {
-      if (!state.monthData) return;
-      const curCfg = normalizeElectricConfig(state.monthData.electricConfig, MEMBERS, state.monthKey);
+      const curCfg = normalizeElectricConfig(state.monthData?.electricConfig, MEMBERS, state.monthKey);
       const nextEnabled = !curCfg.enabled;
       playMicroSound(nextEnabled ? "success" : "tap");
-      showIsland(
-        nextEnabled
-          ? `เปิดคิดค่าไฟ Dynamic เดือน ${state.monthKey} แล้ว`
-          : `ปิดคิดค่าไฟ Dynamic เดือน ${state.monthKey} (หารเท่ากัน)`,
-        "⚡"
-      );
-      await saveElectricConfig(state.monthKey, { ...curCfg, enabled: nextEnabled });
+      try {
+        await saveElectricConfig(state.monthKey, { ...curCfg, enabled: nextEnabled });
+        showIsland(
+          nextEnabled
+            ? `เปิดคิดค่าไฟ Dynamic เดือน ${state.monthKey} แล้ว`
+            : `ปิดคิดค่าไฟ Dynamic เดือน ${state.monthKey} (หารเท่ากัน)`,
+          "⚡"
+        );
+      } catch (err) {
+        console.error("saveElectricConfig failed:", err);
+        showIsland("บันทึกการตั้งค่าค่าไฟไม่สำเร็จ กรุณาลองใหม่", "⚠️");
+      }
     });
   }
 
@@ -2363,7 +2367,7 @@ function openEditBillsSheet() {
   const elCfg = normalizeElectricConfig(state.monthData?.electricConfig, MEMBERS, state.monthKey);
   openSheet(
     "✏️ ตั้งยอดบิลประจำเดือน",
-    `${BILL_CATEGORIES.map((c) => `<div><label class="text-[11px] t-muted">${c.label} (บาท)</label><input id="billInput_${c.key}" type="number" step="0.01" class="w-full apple-sub rounded-xl px-3 py-2 text-sm t-main outline-none mt-1" value="${Number(b[c.key]) || 0}" /></div>`).join("")}
+    `${BILL_CATEGORIES.map((c) => `<div><label class="text-[11px] t-muted">${c.label} (บาท)</label><input id="billInput_${c.key}" type="number" inputmode="decimal" step="0.01" min="0" class="w-full apple-sub rounded-xl px-3 py-2 text-sm t-main outline-none mt-1" value="${Number(b[c.key]) || 0}" /></div>`).join("")}
     <div class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-2">
       <div class="min-w-0">
         <div class="text-xs font-bold t-warning">⚡ โหมดค่าไฟ Dynamic (${state.monthKey})</div>
@@ -2373,12 +2377,22 @@ function openEditBillsSheet() {
     </div>
     <button id="saveBillsBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold mt-2">บันทึกยอดบิล ✓</button>`
   );
+  BILL_CATEGORIES.forEach((c) => {
+    const inp = document.getElementById(`billInput_${c.key}`);
+    inp?.addEventListener("focus", () => inp.select());
+  });
   document.getElementById("editBillsOpenElectricBtn")?.addEventListener("click", openElectricConfigSheet);
   document.getElementById("saveBillsBtn")?.addEventListener("click", async () => {
     const nextBills = { ...b };
-    BILL_CATEGORIES.forEach((c) => { nextBills[c.key] = parseFloat(document.getElementById(`billInput_${c.key}`).value) || 0; });
-    playMicroSound("success"); closeSheet(); showIsland("อัปเดตยอดบิลเรียบร้อย", "🧾");
-    await updateMonthField(state.monthKey, { bills: nextBills });
+    BILL_CATEGORIES.forEach((c) => { nextBills[c.key] = Math.max(0, parseFloat(document.getElementById(`billInput_${c.key}`).value) || 0); });
+    playMicroSound("success"); closeSheet();
+    try {
+      await updateMonthField(state.monthKey, { bills: nextBills });
+      showIsland("อัปเดตยอดบิลเรียบร้อย", "🧾");
+    } catch (err) {
+      console.error("update bills failed:", err);
+      showIsland("บันทึกยอดบิลไม่สำเร็จ กรุณาลองใหม่", "⚠️");
+    }
   });
 }
 
@@ -2394,13 +2408,14 @@ function openElectricConfigSheet() {
     `<div class="space-y-3">
       <!-- Master Toggle + Copy Prev Month -->
       <div class="apple-sub rounded-2xl p-3 space-y-2.5 border" style="border-color: rgba(245, 158, 11, 0.35);">
-        <label class="flex items-center justify-between gap-3 cursor-pointer">
+        <div class="flex items-center justify-between gap-3">
           <div class="min-w-0">
-            <div class="text-xs font-extrabold t-main">เปิดโหมดค่าไฟ Dynamic (Weight / Multiplier)</div>
-            <div class="text-[10px] t-muted">บันทึกแยกเฉพาะเดือน <strong>${state.monthKey}</strong> • ปิดเมื่อไหร่จะกลับไปหารเท่ากัน</div>
+            <div class="text-xs font-extrabold t-main">โหมดค่าไฟ Dynamic (Weight / Multiplier)</div>
+            <div class="text-[10px] t-muted">บันทึกแยกเดือน <strong>${state.monthKey}</strong> • แตะแก้ค่าด้านล่างเพื่อเปิดใช้อัตโนมัติได้ทันที</div>
           </div>
-          <input id="elEnabledCb" type="checkbox" class="w-5 h-5 accent-amber-400 flex-shrink-0" ${draft.enabled ? "checked" : ""} />
-        </label>
+          <button id="elEnabledToggleBtn" type="button" class="px-3 py-1.5 rounded-full text-xs font-extrabold flex-shrink-0 active:scale-95 transition"></button>
+          <input id="elEnabledCb" type="checkbox" class="sr-only" ${draft.enabled ? "checked" : ""} />
+        </div>
         ${prevMonthKey ? `
           <div class="flex items-center justify-between gap-2 pt-2 border-t" style="border-color: var(--card-border);">
             <span class="text-[10px] t-muted">ใช้ค่า Weight เดิมจากเดือน ${prevMonthKey}</span>
@@ -2414,11 +2429,11 @@ function openElectricConfigSheet() {
           <div class="text-xs font-bold t-main">💡 ยอดบิลค่าไฟเดือนนี้ (บาท)</div>
           <div class="text-[10px] t-muted">แก้ยอดเพื่อจำลองหรืออัปเดตบิลจริงพร้อมกันได้</div>
         </div>
-        <input id="elBillTotalInput" type="number" step="0.01" min="0" value="${draftBillTotal}" class="apple-sub rounded-xl px-2.5 py-1.5 text-base font-black t-warning w-28 text-right outline-none" />
+        <input id="elBillTotalInput" type="number" inputmode="decimal" step="0.01" min="0" value="${draftBillTotal}" class="apple-sub rounded-xl px-2.5 py-1.5 text-base font-black t-warning w-28 text-right outline-none" />
       </div>
 
-      <!-- Dynamic Controls Section -->
-      <div id="elDynamicControls" class="space-y-3">
+      <!-- Dynamic Controls Section (always interactive; editing auto-enables Dynamic mode) -->
+      <div id="elDynamicControls" class="space-y-3 transition-opacity">
         <!-- Shared Base Section -->
         <div class="apple-sub rounded-2xl p-3 space-y-2.5">
           <div class="flex items-center justify-between gap-2">
@@ -2433,7 +2448,7 @@ function openElectricConfigSheet() {
 
           <div id="elBasePctBox" class="space-y-2">
             <div class="flex items-center gap-2">
-              <input id="elBasePctInput" type="number" step="1" min="0" max="100" value="${draft.basePercent}" class="w-24 apple-sub rounded-xl px-3 py-1.5 text-sm font-black t-accent outline-none text-center" />
+              <input id="elBasePctInput" type="number" inputmode="decimal" step="1" min="0" max="100" value="${draft.basePercent}" class="w-24 apple-sub rounded-xl px-3 py-1.5 text-sm font-black t-accent outline-none text-center" />
               <span class="text-xs font-bold t-muted">% ของบิลรวม</span>
             </div>
             <div class="flex flex-wrap gap-1.5">
@@ -2443,7 +2458,7 @@ function openElectricConfigSheet() {
 
           <div id="elBaseAmtBox" class="hidden space-y-1.5">
             <div class="flex items-center gap-2">
-              <input id="elBaseAmtInput" type="number" step="0.01" min="0" value="${draft.baseAmount}" placeholder="เช่น 400" class="flex-1 apple-sub rounded-xl px-3 py-1.5 text-sm font-black t-accent outline-none" />
+              <input id="elBaseAmtInput" type="number" inputmode="decimal" step="0.01" min="0" value="${draft.baseAmount}" placeholder="เช่น 400" class="flex-1 apple-sub rounded-xl px-3 py-1.5 text-sm font-black t-accent outline-none" />
               <span class="text-xs font-bold t-muted">บาท (ตู้เย็น/ไฟกลาง)</span>
             </div>
           </div>
@@ -2471,6 +2486,7 @@ function openElectricConfigSheet() {
 
   const body = document.getElementById("sheetBody");
   const enabledCb = body.querySelector("#elEnabledCb");
+  const enabledToggleBtn = body.querySelector("#elEnabledToggleBtn");
   const billInput = body.querySelector("#elBillTotalInput");
   const dynamicBox = body.querySelector("#elDynamicControls");
   const baseModePill = body.querySelector("#elBaseModePill");
@@ -2484,6 +2500,23 @@ function openElectricConfigSheet() {
   const summaryBox = body.querySelector("#elSummaryPreviewBox");
 
   const escapeAttr = (s = "") => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
+  const ensureDynamicEnabled = () => {
+    if (!draft.enabled) {
+      draft.enabled = true;
+      enabledCb.checked = true;
+    }
+  };
+
+  const syncToggleBtnUI = () => {
+    if (draft.enabled) {
+      enabledToggleBtn.textContent = "⚡ เปิดอยู่";
+      enabledToggleBtn.style.cssText = "background: rgba(52, 211, 153, 0.22); color: var(--success); border: 1px solid var(--success);";
+    } else {
+      enabledToggleBtn.textContent = "ปิดอยู่";
+      enabledToggleBtn.style.cssText = "background: var(--card-sub); color: var(--text-sub); border: 1px solid var(--card-border);";
+    }
+  };
 
   const syncBaseModeUI = () => {
     const isPct = draft.baseMode !== "amount";
@@ -2512,7 +2545,7 @@ function openElectricConfigSheet() {
           </div>
           <div class="flex items-center gap-1.5">
             <button type="button" data-el-step="${m.id}:-0.25" class="apple-sub w-8 h-8 rounded-xl text-sm font-black t-main active:scale-90 transition">−</button>
-            <input type="number" step="0.05" min="0" value="${w}" data-el-weight-input="${m.id}" class="flex-1 apple-sub rounded-xl px-2.5 py-1.5 text-center text-xs font-black t-warning outline-none" />
+            <input type="number" inputmode="decimal" step="0.05" min="0" value="${w}" data-el-weight-input="${m.id}" class="flex-1 apple-sub rounded-xl px-2.5 py-1.5 text-center text-xs font-black t-warning outline-none" />
             <button type="button" data-el-step="${m.id}:0.25" class="apple-sub w-8 h-8 rounded-xl text-sm font-black t-main active:scale-90 transition">+</button>
           </div>
           <div class="flex flex-wrap gap-1">
@@ -2526,6 +2559,7 @@ function openElectricConfigSheet() {
     membersListEl.querySelectorAll("[data-el-step]").forEach((btn) => {
       btn.addEventListener("click", () => {
         playMicroSound("tap");
+        ensureDynamicEnabled();
         const [mid, deltaStr] = btn.getAttribute("data-el-step").split(":");
         const next = Math.max(0, Math.round(((Number(draft.weights[mid]) || 0) + Number(deltaStr)) * 100) / 100);
         draft.weights[mid] = next;
@@ -2537,7 +2571,9 @@ function openElectricConfigSheet() {
     });
 
     membersListEl.querySelectorAll("[data-el-weight-input]").forEach((inp) => {
+      inp.addEventListener("focus", () => inp.select());
       inp.addEventListener("input", () => {
+        ensureDynamicEnabled();
         const mid = inp.getAttribute("data-el-weight-input");
         const parsed = parseFloat(inp.value);
         draft.weights[mid] = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) / 100 : 0;
@@ -2549,6 +2585,7 @@ function openElectricConfigSheet() {
     membersListEl.querySelectorAll("[data-el-preset]").forEach((btn) => {
       btn.addEventListener("click", () => {
         playMicroSound("tap");
+        ensureDynamicEnabled();
         const [mid, valStr] = btn.getAttribute("data-el-preset").split(":");
         const val = Number(valStr);
         draft.weights[mid] = val;
@@ -2582,8 +2619,8 @@ function openElectricConfigSheet() {
     draft.basePercent = Math.min(100, Math.max(0, parseFloat(basePctInput.value) || 0));
     draft.baseAmount = Math.max(0, parseFloat(baseAmtInput.value) || 0);
 
-    dynamicBox.classList.toggle("opacity-50", !draft.enabled);
-    dynamicBox.classList.toggle("pointer-events-none", !draft.enabled);
+    dynamicBox.classList.toggle("opacity-75", !draft.enabled);
+    syncToggleBtnUI();
     syncBaseModeUI();
 
     const result = calculateElectricSplit(draftBillTotal, draft, MEMBERS, state.monthKey);
@@ -2638,17 +2675,24 @@ function openElectricConfigSheet() {
       </div>`;
   };
 
+  enabledToggleBtn.addEventListener("click", () => {
+    playMicroSound("tap");
+    enabledCb.checked = !enabledCb.checked;
+    refreshPreview();
+  });
   enabledCb.addEventListener("change", () => { playMicroSound("tap"); refreshPreview(); });
+  [billInput, basePctInput, baseAmtInput].forEach((inp) => inp.addEventListener("focus", () => inp.select()));
   billInput.addEventListener("input", refreshPreview);
-  basePctInput.addEventListener("input", refreshPreview);
-  baseAmtInput.addEventListener("input", refreshPreview);
+  basePctInput.addEventListener("input", () => { ensureDynamicEnabled(); refreshPreview(); });
+  baseAmtInput.addEventListener("input", () => { ensureDynamicEnabled(); refreshPreview(); });
 
-  baseModePctBtn.addEventListener("click", () => { playMicroSound("tap"); draft.baseMode = "percent"; refreshPreview(); });
-  baseModeAmtBtn.addEventListener("click", () => { playMicroSound("tap"); draft.baseMode = "amount"; refreshPreview(); });
+  baseModePctBtn.addEventListener("click", () => { playMicroSound("tap"); ensureDynamicEnabled(); draft.baseMode = "percent"; refreshPreview(); });
+  baseModeAmtBtn.addEventListener("click", () => { playMicroSound("tap"); ensureDynamicEnabled(); draft.baseMode = "amount"; refreshPreview(); });
 
   body.querySelectorAll("[data-el-pct-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
       playMicroSound("tap");
+      ensureDynamicEnabled();
       const val = Number(btn.getAttribute("data-el-pct-preset"));
       draft.baseMode = "percent";
       draft.basePercent = val;
@@ -2692,22 +2736,30 @@ function openElectricConfigSheet() {
   });
 
   body.querySelector("#elSaveConfigBtn").addEventListener("click", async () => {
-    const nextConfig = normalizeElectricConfig({ ...draft, monthKey: state.monthKey }, MEMBERS, state.monthKey);
+    const nextConfig = normalizeElectricConfig(
+      { ...draft, monthKey: state.monthKey, updatedAt: new Date().toISOString() },
+      MEMBERS,
+      state.monthKey
+    );
     const nextElectricBill = Math.max(0, Math.round((parseFloat(billInput.value) || 0) * 100) / 100);
-    const tasks = [saveElectricConfig(state.monthKey, nextConfig)];
+    const patch = { electricConfig: nextConfig };
     if (Math.abs(nextElectricBill - curElectricBill) >= 0.005) {
-      const nextBills = { ...(state.monthData?.bills || {}), electric: nextElectricBill };
-      tasks.push(updateMonthField(state.monthKey, { bills: nextBills }));
+      patch.bills = { ...(state.monthData?.bills || {}), electric: nextElectricBill };
     }
     playMicroSound("success");
     closeSheet();
-    showIsland(
-      nextConfig.enabled
-        ? `บันทึกค่าไฟ Dynamic เดือน ${state.monthKey} แล้ว`
-        : `บันทึกปิดโหมดค่าไฟ Dynamic เดือน ${state.monthKey} แล้ว`,
-      "⚡"
-    );
-    await Promise.all(tasks);
+    try {
+      await updateMonthField(state.monthKey, patch);
+      showIsland(
+        nextConfig.enabled
+          ? `บันทึกค่าไฟ Dynamic เดือน ${state.monthKey} แล้ว`
+          : `บันทึกปิดโหมดค่าไฟ Dynamic เดือน ${state.monthKey} แล้ว`,
+        "⚡"
+      );
+    } catch (err) {
+      console.error("save electric config failed:", err);
+      showIsland("บันทึกการตั้งค่าค่าไฟไม่สำเร็จ กรุณาลองใหม่", "⚠️");
+    }
   });
 
   renderMemberWeightCards();
