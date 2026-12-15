@@ -356,7 +356,9 @@ function normalizeSlipEntries(rawSlipsInput, fallbackUrl = "", fallbackMeta = {}
       date: (typeof s === "object" && s?.date) || fallbackMeta.date || "",
       slipTime: (typeof s === "object" && s?.slipTime) || fallbackMeta.slipTime || "",
       amount: (typeof s === "object" && Number(s?.amount)) || 0,
-      imageHash: (typeof s === "object" && s?.imageHash) || ""
+      imageHash: (typeof s === "object" && s?.imageHash) || "",
+      detail: (typeof s === "object" && s?.detail) || fallbackMeta.detail || "",
+      category: (typeof s === "object" && s?.category) || fallbackMeta.category || ""
     });
   });
 
@@ -366,7 +368,9 @@ function normalizeSlipEntries(rawSlipsInput, fallbackUrl = "", fallbackMeta = {}
       date: fallbackMeta.date || "",
       slipTime: fallbackMeta.slipTime || "",
       amount: Number(fallbackMeta.amount) || 0,
-      imageHash: fallbackMeta.imageHash || ""
+      imageHash: fallbackMeta.imageHash || "",
+      detail: fallbackMeta.detail || "",
+      category: fallbackMeta.category || ""
     });
   }
   return slips;
@@ -389,7 +393,8 @@ function normalizeFundDepositItem(dep = {}, fallbackId = "") {
     date: dep.date || "",
     slipTime: dep.slipTime || "",
     amount: Number(dep.amount) || 0,
-    imageHash: dep.imageHash || ""
+    imageHash: dep.imageHash || "",
+    detail: dep.detail || ""
   });
 
   const primaryUrl = slips[0]?.url || "";
@@ -424,7 +429,9 @@ function normalizeFundWithdrawalItem(w = {}, fallbackId = "") {
     date: w.date || "",
     slipTime: w.slipTime || "",
     amount: Number(w.slipTotal ?? w.amount) || 0,
-    imageHash: w.imageHash || ""
+    imageHash: w.imageHash || "",
+    detail: w.summaryText || "",
+    category: w.items?.[0]?.category || ""
   });
   const primaryUrl = slips[0]?.url || "";
   const validMemberId = MEMBERS.some((m) => m.id === w.memberId)
@@ -439,6 +446,7 @@ function normalizeFundWithdrawalItem(w = {}, fallbackId = "") {
     id: w.id || fallbackId || `fw_${Date.now()}`,
     memberId: validMemberId,
     date: w.date || "",
+    slipTime: w.slipTime || slips[0]?.slipTime || "",
     slipTotal: Number(w.slipTotal ?? w.amount) || 0,
     personalAmount: Number(w.personalAmount) || 0,
     personalNote: w.personalNote || "",

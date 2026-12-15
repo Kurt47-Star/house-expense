@@ -44,22 +44,136 @@ export async function uploadSlipToImgBB(base64) {
 }
 
 // ==========================================================================
-// 2. THAI BANK SLIP PARSER (AMOUNT + DATE + TIME)
+// 2. THAI BANK SLIP & RECEIPT PARSER (AMOUNT + DATE + TIME + DETAIL + GROUP)
 // ==========================================================================
 const THAI_MONTHS = {
-  "ม.ค": 1, "มค": 1, "มกราคม": 1, "jan": 1,
-  "ก.พ": 2, "กพ": 2, "กุมภาพันธ์": 2, "feb": 2,
-  "มี.ค": 3, "มีค": 3, "มีนาคม": 3, "mar": 3,
-  "เม.ย": 4, "เมย": 4, "เมษายน": 4, "apr": 4,
+  "ม.ค": 1, "มค": 1, "มกราคม": 1, "jan": 1, "january": 1,
+  "ก.พ": 2, "กพ": 2, "กุมภาพันธ์": 2, "feb": 2, "february": 2,
+  "มี.ค": 3, "มีค": 3, "มีนาคม": 3, "mar": 3, "march": 3,
+  "เม.ย": 4, "เมย": 4, "เมษายน": 4, "apr": 4, "april": 4,
   "พ.ค": 5, "พค": 5, "พฤษภาคม": 5, "may": 5,
-  "มิ.ย": 6, "มิย": 6, "มิถุนายน": 6, "jun": 6,
-  "ก.ค": 7, "กค": 7, "กรกฎาคม": 7, "jul": 7,
-  "ส.ค": 8, "สค": 8, "สิงหาคม": 8, "aug": 8,
-  "ก.ย": 9, "กย": 9, "กันยายน": 9, "sep": 9,
-  "ต.ค": 10, "ตค": 10, "ตุลาคม": 10, "oct": 10,
-  "พ.ย": 11, "พย": 11, "พฤศจิกายน": 11, "nov": 11,
-  "ธ.ค": 12, "ธค": 12, "ธันวาคม": 12, "dec": 12
+  "มิ.ย": 6, "มิย": 6, "มิถุนายน": 6, "jun": 6, "june": 6,
+  "ก.ค": 7, "กค": 7, "กรกฎาคม": 7, "jul": 7, "july": 7,
+  "ส.ค": 8, "สค": 8, "สิงหาคม": 8, "aug": 8, "august": 8,
+  "ก.ย": 9, "กย": 9, "กันยายน": 9, "sep": 9, "sept": 9, "september": 9,
+  "ต.ค": 10, "ตค": 10, "ตุลาคม": 10, "oct": 10, "october": 10,
+  "พ.ย": 11, "พย": 11, "พฤศจิกายน": 11, "nov": 11, "november": 11,
+  "ธ.ค": 12, "ธค": 12, "ธันวาคม": 12, "dec": 12, "december": 12
 };
+
+export const WITHDRAW_CATEGORY_KEYWORDS = {
+  clean: [
+    "ทำความสะอาด", "ล้างจาน", "น้ำยาล้างจาน", "ซันไลต์", "sunlight", "ฟองน้ำ", "สก๊อตช์ไบรต์",
+    "ถุงขยะ", "ขยะ", "ไม้กวาด", "ไม้ถูพื้น", "น้ำยาถูพื้น", "ผงซักฟอก", "ซักผ้า", "ปรับผ้านุ่ม",
+    "ล้างห้องน้ำ", "น้ำยาล้างห้องน้ำ", "เป็ดโปร", "วิกซอล", "เดทตอล", "ไฮเตอร์", "แปรงขัด",
+    "ผ้าเช็ด", "detergent", "dishwash", "bleach", "trash", "clean", "mop", "broom"
+  ],
+  drink: [
+    "น้ำดื่ม", "น้ำเปล่า", "น้ำแร่", "น้ำแข็ง", "กดน้ำ", "ตู้น้ำ", "สิงห์", "คริสตัล", "เนสท์เล่",
+    "ออร่า", "น้ำอัดลม", "โค้ก", "เป๊ปซี่", "กาแฟ", "ชาเย็น", "ชานม", "นมสด", "เครื่องดื่ม",
+    "โออิชิ", "อิชิตัน", "อเมซอน", "amazon", "cafe", "coffee", "water", "ice", "drink", "beverage", "milk", "soda", "tea"
+  ],
+  food: [
+    "อาหาร", "กับข้าว", "ข้าวสาร", "ข้าว", "หมู", "ไก่", "ไข่", "ปลา", "ผัก", "ผลไม้", "ตลาด",
+    "น้ำมันพืช", "น้ำปลา", "ซีอิ๊ว", "ซอส", "น้ำตาล", "เกลือ", "พริก", "กระเทียม", "เครื่องปรุง",
+    "มาม่า", "บะหมี่", "ขนม", "ขนมปัง", "ก๋วยเตี๋ยว", "ส้มตำ", "หมูกระทะ", "ชาบู", "แก๊สหุงต้ม",
+    "food", "rice", "egg", "pork", "chicken", "grocery", "market", "grabfood", "lineman", "kfc", "pizza", "restaurant", "bakery"
+  ],
+  electric: [
+    "อุปกรณ์ไฟฟ้า", "ปลั๊ก", "รางปลั๊ก", "ปลั๊กพ่วง", "หลอดไฟ", "ไฟฉาย", "ถ่าน", "แบตเตอรี่",
+    "สายไฟ", "สายชาร์จ", "อะแดปเตอร์", "พัดลม", "กาต้มน้ำ", "หม้อหุงข้าว", "ไมโครเวฟ", "รีโมท",
+    "สวิตช์", "เบรกเกอร์", "แอร์", "led", "bulb", "plug", "cable", "charger", "battery", "electric", "adapter"
+  ],
+  repair: [
+    "ซ่อม", "ช่าง", "ก๊อกน้ำ", "ท่อน้ำ", "ท่อ", "pvc", "พีวีซี", "กาว", "เทปพันเกลียว", "น็อต",
+    "สกรู", "ตะปู", "ประแจ", "ไขควง", "สีทาบ้าน", "ลูกบิด", "กุญแจ", "กลอน", "ซิลิโคน", "ยาแนว",
+    "ปั๊มน้ำ", "ฮาร์ดแวร์", "โฮมโปร", "ไทวัสดุ", "homepro", "thaiwatsadu", "global house",
+    "mr.diy", "mr diy", "diy", "hardware", "repair", "fix", "plumber"
+  ],
+  supplies: [
+    "ของใช้", "ของใช้ในบ้าน", "ทิชชู่", "กระดาษชำระ", "กระดาษทิชชู่", "สบู่", "แชมพู", "ยาสีฟัน",
+    "ยาสระผม", "โฟมล้างหน้า", "ไม้แขวนเสื้อ", "กะละมัง", "ถังน้ำ", "กล่อง", "ตะกร้า", "ผ้าเช็ดตัว",
+    "จาน", "ชาม", "ช้อน", "ส้อม", "มีด", "เขียง", "ยากันยุง", "สเปรย์",
+    "7-eleven", "7 eleven", "เซเว่น", "cp all", "lotus", "โลตัส", "big c", "บิ๊กซี",
+    "makro", "แม็คโคร", "cj", "tops", "ท็อปส์", "maxvalu", "familymart", "lawson", "tissue", "soap", "shampoo", "household"
+  ]
+};
+
+const KNOWN_MERCHANT_PATTERNS = [
+  { re: /7[\s-]*eleven|เซเว่น|cp\s*all/i, label: "7-Eleven" },
+  { re: /lotus['’]?s|โลตัส|ek-chai/i, label: "Lotus's" },
+  { re: /big\s*c|บิ๊กซี/i, label: "Big C" },
+  { re: /makro|แม็คโคร|siam\s*makro/i, label: "Makro" },
+  { re: /cj\s*(?:express|more|supermarket)?|ซีเจ/i, label: "CJ MORE" },
+  { re: /tops|ท็อปส์|central\s*food/i, label: "Tops" },
+  { re: /homepro|โฮมโปร/i, label: "HomePro" },
+  { re: /mr\.?\s*diy|มิสเตอร์ดีไอวาย/i, label: "MR.DIY" },
+  { re: /ไทวัสดุ|thai\s*watsadu/i, label: "ไทวัสดุ" },
+  { re: /global\s*house|โกลบอลเฮ้าส์/i, label: "Global House" },
+  { re: /cafe\s*amazon|คาเฟ่\s*อเมซอน/i, label: "Cafe Amazon" },
+  { re: /all\s*cafe/i, label: "All Cafe" },
+  { re: /grab\s*food|grab/i, label: "Grab" },
+  { re: /line\s*man/i, label: "LINE MAN" },
+  { re: /shopee/i, label: "Shopee" },
+  { re: /lazada/i, label: "Lazada" },
+  { re: /maxvalu/i, label: "MaxValu" }
+];
+
+export function classifyWithdrawCategory(rawText = "") {
+  const txt = String(rawText || "").toLowerCase();
+  if (!txt.trim()) return { category: "other", matchedKeyword: "", confidence: "low" };
+
+  // Priority tie-break order: more specific categories before broad store/supplies
+  const priority = ["clean", "drink", "electric", "repair", "food", "supplies"];
+  let bestCat = "other";
+  let bestScore = 0;
+  let bestKeyword = "";
+
+  for (const cat of priority) {
+    const words = WITHDRAW_CATEGORY_KEYWORDS[cat] || [];
+    let score = 0;
+    let matched = "";
+    for (const kw of words) {
+      if (txt.includes(kw.toLowerCase())) {
+        // Specific non-store keywords weigh higher than generic store names
+        const isGenericStore = cat === "supplies" && /7-eleven|7 eleven|เซเว่น|cp all|lotus|โลตัส|big c|บิ๊กซี|makro|แม็คโคร|cj|tops|ท็อปส์|maxvalu/.test(kw);
+        score += isGenericStore ? 1 : 3;
+        if (!matched) matched = kw;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestCat = cat;
+      bestKeyword = matched;
+    }
+  }
+
+  return {
+    category: bestCat,
+    matchedKeyword: bestKeyword,
+    confidence: bestScore >= 3 ? "high" : bestScore > 0 ? "medium" : "low"
+  };
+}
+
+function cleanSlipDetailSnippet(str = "") {
+  return String(str || "")
+    .replace(/\b(?:xxx|x{2,})[\dx\-]+/gi, "")
+    .replace(/\b\d{10,}\b/g, "")
+    .replace(/^(?:[:\-–—•|>]+|\s+)+/, "")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+    .slice(0, 80);
+}
+
+function isBoilerplateSlipLine(line = "") {
+  const s = String(line || "").trim();
+  if (!s || s.length < 2) return true;
+  if (/^(?:โอนเงินสำเร็จ|ทำรายการสำเร็จ|ชำระเงินสำเร็จ|สำเร็จ|successful|completed|verified|promptpay|พร้อมเพย์|สแกนตรวจสอบ|ตรวจสอบสลิป|รหัสอ้างอิง|เลขที่รายการ|ref\.?|ค่าธรรมเนียม|fee|จำนวนเงิน|จำนวน|amount|ยอดโอน|บาท|thb|จาก|from|ไปยัง|to|บัญชี|กสิกรไทย|ไทยพาณิชย์|กรุงไทย|กรุงเทพ|กรุงศรี|ทหารไทยธนชาต|ออมสิน|kbank|scb|ktb|bbl|bay|ttb|gsb|k\+|krungthai\s*next|scb\s*easy)$/i.test(s)) {
+    return true;
+  }
+  if (/^[\d\s,.:\/\-]+(?:บาท|thb|น\.?)?$/i.test(s)) return true;
+  return false;
+}
 
 function normalizeThaiYear(yRaw) {
   let y = parseInt(yRaw, 10);
@@ -71,18 +185,19 @@ function normalizeThaiYear(yRaw) {
 
 export function parseSlipText(rawText = "") {
   const text = String(rawText || "").replace(/\r/g, "\n");
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
 
-  // 1) ดึงเวลาโอน (เช่น 15:04, 15:04 น., 15.04 น., 09:30:12)
+  // 1) ดึงเวลาที่เกิด transaction (เช่น 15:04, 15:04 น., 15.04 น., เวลา 09:30:12)
   let time = "";
-  const tMatch1 = text.match(/\b([01]?\d|2[0-3])\s*:\s*([0-5]\d)(?:\s*:\s*[0-5]\d)?\b/);
+  const tMatch1 = text.match(/(?:เวลา\s*)?\b([01]?\d|2[0-3])\s*:\s*([0-5]\d)(?:\s*:\s*[0-5]\d)?(?:\s*น\.?)?(?!\d)/);
   if (tMatch1) {
     time = `${tMatch1[1].padStart(2, "0")}:${tMatch1[2]}`;
   } else {
-    const tMatch2 = text.match(/\b([01]?\d|2[0-3])\.([0-5]\d)\s*(?:น\.?|น)\b/);
+    const tMatch2 = text.match(/(?:เวลา\s*)?\b([01]?\d|2[0-3])\.([0-5]\d)\s*น\.?(?!\d)/);
     if (tMatch2) time = `${tMatch2[1].padStart(2, "0")}:${tMatch2[2]}`;
   }
 
-  // 2) ดึงวันที่โอน (เช่น 3 ธ.ค. 2569, 03 ธ.ค. 69, 03/12/2569, 3 Dec 2026)
+  // 2) ดึงวันที่ที่เกิด transaction (เช่น 3 ธ.ค. 2569, 03 ธ.ค. 69, 03/12/2569, 3 Dec 2026)
   let date = "";
   const monthKeys = Object.keys(THAI_MONTHS).sort((a, b) => b.length - a.length).map((k) => k.replace(".", "\\.?")).join("|");
   const dMatchThai = text.match(new RegExp(`\\b([0-3]?\\d)\\s*(${monthKeys})\\.?\\s*(\\d{2,4})\\b`, "i"));
@@ -102,28 +217,144 @@ export function parseSlipText(rawText = "") {
       if (day >= 1 && day <= 31 && month >= 1 && month <= 12) date = `${day}/${month}/${year}`;
     }
   }
+  const dateTime = [date, time].filter(Boolean).join(" ");
 
-  // 3) ดึงจำนวนเงิน (กรองค่าธรรมเนียม 0.00 ออก และเน้นตัวเลขที่มีทศนิยม 2 ตำแหน่ง)
+  // 3) ดึงจำนวนเงิน (กรองค่าธรรมเนียม / เงินทอน / ส่วนลด ออก)
   let amount = null;
-  const keywordMatch = text.match(/(?:จำนวนเงิน|จำนวน|ยอดโอน|amount|thb|บาท)[^\d\n]{0,16}(\d{1,3}(?:,\d{3})*(?:\.\d{2}))/i);
-  if (keywordMatch) {
-    const val = parseFloat(keywordMatch[1].replace(/,/g, ""));
-    if (Number.isFinite(val) && val > 0) amount = val;
+  const ignoreAmtLineRe = /ค่าธรรมเนียม|fee|เงินทอน|change|ส่วนลด|discount|ยอดคงเหลือ|balance/i;
+  const preferAmtLineRe = /จำนวนเงิน|จำนวน|ยอดโอน|ยอดชำระ|ยอดรวมสุทธิ|รวมทั้งสิ้น|ยอดสุทธิ|ยอดรวม|total|net\s*total|amount|thb|บาท/i;
+
+  for (const line of lines) {
+    if (ignoreAmtLineRe.test(line)) continue;
+    if (preferAmtLineRe.test(line)) {
+      const mDec = line.match(/(\d{1,3}(?:,\d{3})*\.\d{2})/);
+      if (mDec) {
+        const val = parseFloat(mDec[1].replace(/,/g, ""));
+        if (Number.isFinite(val) && val > 0 && val < 1000000) { amount = val; break; }
+      }
+      const mInt = line.match(/(?:จำนวนเงิน|จำนวน|ยอดโอน|ยอดชำระ|ยอดรวม|amount|total)\s*[:\-]?\s*(\d{1,3}(?:,\d{3})*)\s*(?:บาท|thb)?/i);
+      if (mInt) {
+        const val = parseFloat(mInt[1].replace(/,/g, ""));
+        if (Number.isFinite(val) && val > 0 && val < 1000000) { amount = val; break; }
+      }
+    }
   }
   if (!amount) {
-    const allDecimals = [...text.matchAll(/\b(\d{1,3}(?:,\d{3})*\.\d{2})\b/g)]
-      .map((m) => parseFloat(m[1].replace(/,/g, "")))
-      .filter((v) => Number.isFinite(v) && v > 0 && v < 1000000);
-    if (allDecimals.length > 0) amount = allDecimals[0];
+    const keywordMatch = text.match(/(?:จำนวนเงิน|จำนวน|ยอดโอน|ยอดชำระ|ยอดรวม|amount|total|thb|บาท)[^\d\n]{0,16}(\d{1,3}(?:,\d{3})*(?:\.\d{2}))/i);
+    if (keywordMatch) {
+      const val = parseFloat(keywordMatch[1].replace(/,/g, ""));
+      if (Number.isFinite(val) && val > 0 && val < 1000000) amount = val;
+    }
+  }
+  if (!amount) {
+    const candidates = [];
+    for (const line of lines) {
+      if (ignoreAmtLineRe.test(line)) continue;
+      for (const m of line.matchAll(/\b(\d{1,3}(?:,\d{3})*\.\d{2})\b/g)) {
+        const val = parseFloat(m[1].replace(/,/g, ""));
+        if (Number.isFinite(val) && val > 0 && val < 1000000) candidates.push(val);
+      }
+    }
+    if (candidates.length > 0) amount = candidates[0];
   }
 
-  return { amount, date, time, rawText: text };
+  // 4) ดึงรายละเอียด / บันทึกช่วยจำ / ร้านค้า
+  let memo = "";
+  const memoRe = /^(?:บันทึกช่วยจำ|บันทึกเพิ่มเติม|หมายเหตุ|รายละเอียด|บันทึก|ข้อความ|memo|note|remark|description)\s*[:\-–—]?\s*(.*)$/i;
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(memoRe);
+    if (m) {
+      const inlineVal = cleanSlipDetailSnippet(m[1] || "");
+      if (inlineVal && !isBoilerplateSlipLine(inlineVal)) {
+        memo = inlineVal;
+        break;
+      }
+      if (i + 1 < lines.length) {
+        const nextVal = cleanSlipDetailSnippet(lines[i + 1]);
+        if (nextVal && !isBoilerplateSlipLine(nextVal)) {
+          memo = nextVal;
+          break;
+        }
+      }
+    }
+  }
+
+  let merchant = "";
+  for (const p of KNOWN_MERCHANT_PATTERNS) {
+    if (p.re.test(text)) {
+      merchant = p.label;
+      break;
+    }
+  }
+  if (!merchant) {
+    const toRe = /^(?:ไปยัง|ไปยังบัญชี|ผู้รับเงิน|ชำระเงินให้|ชื่อร้าน|ร้านค้า|biller|merchant|paid\s*to)\s*[:\-–—]?\s*(.*)$/i;
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(toRe);
+      if (m) {
+        const inlineVal = cleanSlipDetailSnippet(m[1] || "");
+        if (inlineVal && !isBoilerplateSlipLine(inlineVal)) {
+          merchant = inlineVal;
+          break;
+        }
+        if (i + 1 < lines.length) {
+          const nextVal = cleanSlipDetailSnippet(lines[i + 1]);
+          if (nextVal && !isBoilerplateSlipLine(nextVal)) {
+            merchant = nextVal;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // 5) จัดกลุ่มหมวดหมู่สำหรับเบิกกองกลาง (อิงจากรายละเอียด + ร้านค้า + ข้อความทั้งหมดในสลิป)
+  const cls = classifyWithdrawCategory([memo, merchant, text].filter(Boolean).join(" "));
+
+  let detail = "";
+  if (memo && merchant && !memo.toLowerCase().includes(merchant.toLowerCase())) {
+    detail = `${merchant} • ${memo}`.slice(0, 80);
+  } else if (memo) {
+    detail = memo;
+  } else if (merchant) {
+    detail = cls.matchedKeyword && !merchant.toLowerCase().includes(cls.matchedKeyword.toLowerCase())
+      ? `${merchant} (${cls.matchedKeyword})`.slice(0, 80)
+      : merchant;
+  } else if (cls.matchedKeyword) {
+    detail = cls.matchedKeyword;
+  }
+
+  return {
+    amount,
+    date,
+    time,
+    dateTime,
+    memo,
+    merchant,
+    detail,
+    category: cls.category,
+    categoryConfidence: cls.confidence,
+    matchedKeyword: cls.matchedKeyword,
+    rawText: text
+  };
 }
 
-// สแกนรอบเดียวได้ครบทั้ง amount + date + time (รองรับชื่อฟังก์ชันเดิม scanSlipAmount)
+// สแกนรอบเดียวได้ครบทั้ง amount + date + time + detail + category
 export async function scanSlipAmount(dataUrl, onProgress = null) {
+  const empty = {
+    amount: null,
+    date: "",
+    time: "",
+    dateTime: "",
+    memo: "",
+    merchant: "",
+    detail: "",
+    category: "other",
+    categoryConfidence: "low",
+    matchedKeyword: "",
+    rawText: ""
+  };
   if (!window.Tesseract?.recognize) {
-    return { amount: null, date: "", time: "", rawText: "" };
+    return empty;
   }
   try {
     const res = await window.Tesseract.recognize(dataUrl, "tha+eng", {
@@ -135,7 +366,7 @@ export async function scanSlipAmount(dataUrl, onProgress = null) {
     });
     return parseSlipText(res?.data?.text || "");
   } catch (_) {
-    return { amount: null, date: "", time: "", rawText: "" };
+    return empty;
   }
 }
 

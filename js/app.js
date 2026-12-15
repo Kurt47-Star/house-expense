@@ -37,6 +37,7 @@ import {
   compressSlipImage,
   uploadSlipToImgBB,
   scanSlipAmount,
+  classifyWithdrawCategory,
   computeImageHash,
   buildSlipFingerprint,
   isDuplicateSlip,
@@ -348,6 +349,8 @@ function getDepositSlips(dep) {
       date: (typeof s === "object" && s?.date) || dep?.date || "",
       slipTime: (typeof s === "object" && s?.slipTime) || dep?.slipTime || "",
       amount: (typeof s === "object" && Number(s?.amount)) || Number(dep?.amount) || 0,
+      detail: (typeof s === "object" && s?.detail) || dep?.detail || "",
+      category: (typeof s === "object" && s?.category) || "",
       weekNum,
       depositId: dep?.id || "",
       note: dep?.note || ""
@@ -360,6 +363,8 @@ function getDepositSlips(dep) {
       date: dep?.date || "",
       slipTime: dep?.slipTime || "",
       amount: Number(dep?.amount) || 0,
+      detail: dep?.detail || "",
+      category: "",
       weekNum,
       depositId: dep?.id || "",
       note: dep?.note || ""
@@ -384,6 +389,8 @@ function getWithdrawalSlips(w) {
       slipTime: (typeof s === "object" && s?.slipTime) || w?.slipTime || "",
       amount: (typeof s === "object" && Number(s?.amount)) || 0,
       imageHash: (typeof s === "object" && s?.imageHash) || "",
+      detail: (typeof s === "object" && s?.detail) || "",
+      category: (typeof s === "object" && s?.category) || w?.items?.[0]?.category || "",
       withdrawalId: w?.id || ""
     });
   });
@@ -395,6 +402,8 @@ function getWithdrawalSlips(w) {
       slipTime: w?.slipTime || "",
       amount: Number(w?.slipTotal ?? w?.amount) || 0,
       imageHash: w?.imageHash || "",
+      detail: w?.summaryText || "",
+      category: w?.items?.[0]?.category || "",
       withdrawalId: w?.id || ""
     });
   }
@@ -783,12 +792,15 @@ function openMultiSlipViewer(slips = [], title = "สลิปโอนเงิ
       ${valid.map((s, idx) => {
         const u = typeof s === "string" ? s : s.url;
         const dt = typeof s === "object" ? [s.date, s.slipTime].filter(Boolean).join(" ") : "";
+        const catLbl = typeof s === "object" && s.category ? getWithdrawCategoryLabel(s.category) : "";
+        const detTxt = typeof s === "object" && s.detail ? s.detail : "";
         return `
           <div class="apple-sub rounded-2xl p-2.5 space-y-2">
-            <div class="flex items-center justify-between text-[11px]">
-              <span class="font-bold t-accent">สลิปที่ ${idx + 1}</span>
+            <div class="flex items-center justify-between text-[11px] gap-2">
+              <span class="font-bold t-accent">สลิปที่ ${idx + 1}${catLbl ? ` • ${catLbl}` : ""}</span>
               <span class="t-muted">${dt || ""}</span>
             </div>
+            ${detTxt ? `<div class="text-[11px] t-main bg-black/15 rounded-lg px-2 py-1">📝 ${escapeHtml(detTxt)}</div>` : ""}
             <img src="${u}" alt="สลิปที่ ${idx + 1}" class="max-h-64 rounded-xl mx-auto object-contain" />
             <div class="flex gap-2">
               <a href="${u}" target="_blank" rel="noopener noreferrer" class="apple-sub flex-1 text-center py-2 rounded-xl text-[11px] font-bold t-accent">🔗 เปิดรูปขนาดเต็ม</a>
@@ -813,6 +825,62 @@ function openMultiSlipViewer(slips = [], title = "สลิปโอนเงิ
   }
 }
 
+function getWithdrawCategoryLabel(catId = "") {
+  return WITHDRAW_CATEGORIES.find((c) => c.id === catId)?.label || "📦 อื่นๆ";
+}
+
+function formatSlipOcrBadgesHtml(entry, { showCategory = false } = {}) {
+  if (!entry) return "";
+  const pills = [];
+  if (entry.ocrAmount) {
+    pills.push(`<span class="px-1.5 py-0.5 rounded-md font-bold" style="background: rgba(52, 211, 153, 0.16); color: var(--success);">💰 ${formatBaht(entry.ocrAmount)}</span>`);
+  }
+  const dt = [entry.ocrDate, entry.ocrTime].filter(Boolean).join(" ");
+  if (dt) {
+    pills.push(`<span class="px-1.5 py-0.5 rounded-md font-semibold" style="background: var(--accent-soft); color: var(--accent);">🕒 ${escapeHtml(dt)}</span>`);
+  }
+  const det = entry.detail || entry.ocrDetail || "";
+  if (det) {
+    pills.push(`<span class="px-1.5 py-0.5 rounded-md t-main truncate max-w-[190px]" style="background: var(--card-sub);">📝 ${escapeHtml(det)}</span>`);
+  }
+  if (showCategory && (entry.category || entry.ocrCategory)) {
+    const cid = entry.category || entry.ocrCategory;
+    pills.push(`<span class="px-1.5 py-0.5 rounded-md font-bold" style="background: rgba(245, 158, 11, 0.18); color: var(--warning);">${getWithdrawCategoryLabel(cid)}</span>`);
+  }
+  if (pills.length === 0) {
+    if (!entry.ocrDone) {
+      const pct = entry.ocrProgress > 0 ? ` ${entry.ocrProgress}%` : "";
+      return `<div class="text-[10px] t-muted mt-0.5">🔍 กำลังสแกนยอด • เวลา • รายละเอียด${pct}...</div>`;
+    }
+    return `<div class="text-[10px] t-muted mt-0.5">ℹ️ สแกนข้อความไม่ชัด กรอกข้อมูลเองได้</div>`;
+  }
+  return `<div class="flex flex-wrap gap-1 mt-1 text-[10px]">${pills.join("")}</div>`;
+}
+
+function groupSlipsByCategory(slips = []) {
+  const map = new Map();
+  (Array.isArray(slips) ? slips : []).forEach((s) => {
+    const catId = s?.category || s?.ocrCategory || "other";
+    if (!map.has(catId)) {
+      map.set(catId, {
+        category: catId,
+        label: getWithdrawCategoryLabel(catId),
+        slips: [],
+        count: 0,
+        totalAmount: 0,
+        details: []
+      });
+    }
+    const g = map.get(catId);
+    g.slips.push(s);
+    g.count += 1;
+    g.totalAmount = Math.round((g.totalAmount + (Number(s?.amount || s?.ocrAmount) || 0)) * 100) / 100;
+    const d = (s?.detail || s?.ocrDetail || "").trim();
+    if (d && !g.details.includes(d)) g.details.push(d);
+  });
+  return Array.from(map.values());
+}
+
 // Fast parallel slip compression + ImgBB upload (never blocked by slow OCR)
 function startSlipFileUpload(file, { onUpdate = () => {}, runOcr = true } = {}) {
   const entry = {
@@ -824,6 +892,14 @@ function startSlipFileUpload(file, { onUpdate = () => {}, runOcr = true } = {}) 
     ocrAmount: null,
     ocrDate: "",
     ocrTime: "",
+    ocrDetail: "",
+    ocrCategory: "other",
+    ocrConfidence: "low",
+    ocrProgress: 0,
+    detail: "",
+    category: "other",
+    userPickedCategory: false,
+    userEditedDetail: false,
     uploading: true,
     uploadDone: false,
     ocrDone: !runOcr,
@@ -857,11 +933,22 @@ function startSlipFileUpload(file, { onUpdate = () => {}, runOcr = true } = {}) 
 
     // Run OCR in background without blocking uploadTask or confirm
     if (runOcr) {
-      scanSlipAmount(compressed.dataUrl)
+      scanSlipAmount(compressed.dataUrl, (pct) => {
+        if (Math.abs(pct - entry.ocrProgress) >= 20 || pct === 100) {
+          entry.ocrProgress = pct;
+          onUpdate(entry);
+        }
+      })
         .then((ocr) => {
           entry.ocrAmount = ocr?.amount || null;
           entry.ocrDate = ocr?.date || "";
           entry.ocrTime = ocr?.time || "";
+          entry.ocrDetail = ocr?.detail || "";
+          entry.ocrCategory = ocr?.category || "other";
+          entry.ocrConfidence = ocr?.categoryConfidence || "low";
+          if (!entry.userEditedDetail && entry.ocrDetail) entry.detail = entry.ocrDetail;
+          if (!entry.userPickedCategory && entry.ocrCategory) entry.category = entry.ocrCategory;
+          entry.ocrProgress = 100;
           entry.ocrDone = true;
           onUpdate(entry);
         })
@@ -2224,81 +2311,76 @@ function openVendorPayoutSheet(catKey) {
   timeInput.addEventListener("input", updateTimeComparison);
   updateTimeComparison();
 
-  body.querySelector("#vpSlipInput").addEventListener("change", async (e) => {
+  let pendingVpEntry = null;
+  body.querySelector("#vpSlipInput").addEventListener("change", (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const statusEl = body.querySelector("#vpOcrStatus");
     const imgEl = body.querySelector("#vpSlipPreview");
     statusEl.classList.remove("hidden");
-    statusEl.textContent = "🗜️ กำลังย่อภาพสลิป...";
+    statusEl.textContent = "⏳ กำลังอัปโหลดและสแกนยอด • เวลา • รายละเอียด...";
 
-    const compressed = await compressSlipImage(file);
-    imgEl.src = compressed.dataUrl;
-    imgEl.classList.remove("hidden");
-
-    // 1) สแกน OCR อ่านข้อความทั้งหมดเพื่อดึงเวลาโอน + ยอดเงิน
-    statusEl.textContent = "🔍 กำลังสแกนเวลาโอนและยอดเงินจากสลิป...";
-    try {
-      let rawText = "";
-      if (window.Tesseract?.recognize) {
-        const res = await window.Tesseract.recognize(compressed.dataUrl, "tha+eng", {
-          logger: (m) => {
-            if (m.status === "recognizing text" && typeof m.progress === "number") {
-              statusEl.textContent = `🔍 กำลังสแกนสลิป... ${Math.round(m.progress * 100)}%`;
-            }
+    pendingVpEntry = startSlipFileUpload(file, {
+      runOcr: true,
+      onUpdate: (ent) => {
+        if (ent.dataUrl) {
+          imgEl.src = ent.dataUrl;
+          imgEl.classList.remove("hidden");
+        }
+        if (ent.uploadDone) uploadedSlipUrl = ent.url;
+        if (ent.ocrDone) {
+          if (ent.ocrAmount && !Number(amtInput.value)) amtInput.value = ent.ocrAmount;
+          if (ent.ocrDate) {
+            const dEl = body.querySelector("#vpDateInput");
+            if (dEl) dEl.value = ent.ocrDate;
           }
-        });
-        rawText = res?.data?.text || "";
+          if (ent.ocrTime) {
+            scannedSlipTime = ent.ocrTime;
+            updateTimeComparison();
+          } else {
+            matchBox.classList.remove("hidden");
+            matchBox.style.cssText = "background: var(--card-sub); border: 1px solid var(--card-border); color: var(--text-sub);";
+            matchBox.textContent = "ℹ️ อ่านเวลาจากสลิปไม่ชัด กรุณาตรวจสอบเวลาที่โอนด้วยตนเอง";
+          }
+        }
+        statusEl.innerHTML = `<div class="${ent.uploadDone ? "t-success" : "t-accent"}">${ent.uploadDone ? "✅ อัปโหลดสลิปพร้อมบันทึก" : "⏳ กำลังอัปโหลดสลิป..."}</div>${formatSlipOcrBadgesHtml(ent)}`;
       }
-
-      const ocrAmt = await scanSlipAmount(compressed.dataUrl);
-      const foundTime = extractTimeFromSlipText(rawText);
-
-      if (foundTime) {
-        scannedSlipTime = foundTime;
-        updateTimeComparison();
-      } else {
-        matchBox.classList.remove("hidden");
-        matchBox.style.cssText = "background: var(--card-sub); border: 1px solid var(--card-border); color: var(--text-sub);";
-        matchBox.textContent = "ℹ️ อ่านเวลาจากสลิปไม่ชัด กรุณาตรวจสอบเวลาที่โอนด้วยตนเอง";
-      }
-
-      const parts = [];
-      if (foundTime) parts.push(`เวลาในสลิป ${foundTime}`);
-      if (ocrAmt?.amount) {
-        parts.push(`ยอด ${formatBaht(ocrAmt.amount)}`);
-        if (!Number(amtInput.value)) amtInput.value = ocrAmt.amount;
-      }
-      statusEl.textContent = parts.length ? `✅ สแกนสำเร็จ: ${parts.join(" • ")}` : "✅ อัปโหลดสลิปเรียบร้อย";
-    } catch (_) {
-      statusEl.textContent = "✅ อัปโหลดสลิปเรียบร้อย (ไม่สามารถสแกน OCR ได้)";
-    }
-
-    try {
-      uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url;
-    } catch (_) {
-      uploadedSlipUrl = compressed.dataUrl;
-    }
+    });
   });
 
   body.querySelector("#vpSaveBtn").addEventListener("click", async () => {
-    const amount = parseFloat(amtInput.value) || 0;
-    const vendorPayouts = structuredClone(state.monthData?.vendorPayouts || {});
-    vendorPayouts[catKey] = {
-      paid: true,
-      amount,
-      date: body.querySelector("#vpDateInput").value.trim() || getThaiTodayStr(),
-      time: timeInput.value.trim() || getCurrentTimeStr(),
-      scannedTime: scannedSlipTime,
-      slipUrl: uploadedSlipUrl
-    };
-    const patch = { vendorPayouts };
-    if (catKey === "internet" && state.monthData?.internetRollover?.enabled) {
-      patch.internetRollover = { ...state.monthData.internetRollover, enabled: false };
+    const saveBtn = body.querySelector("#vpSaveBtn");
+    saveBtn.disabled = true;
+    saveBtn.textContent = "⏳ กำลังบันทึก...";
+    try {
+      if (pendingVpEntry) {
+        await pendingVpEntry.readyPromise;
+        uploadedSlipUrl = pendingVpEntry.url || uploadedSlipUrl;
+      }
+      const amount = parseFloat(amtInput.value) || 0;
+      const vendorPayouts = structuredClone(state.monthData?.vendorPayouts || {});
+      vendorPayouts[catKey] = {
+        paid: true,
+        amount,
+        date: body.querySelector("#vpDateInput").value.trim() || pendingVpEntry?.ocrDate || getThaiTodayStr(),
+        time: timeInput.value.trim() || scannedSlipTime || getCurrentTimeStr(),
+        scannedTime: scannedSlipTime,
+        detail: pendingVpEntry?.ocrDetail || "",
+        slipUrl: uploadedSlipUrl
+      };
+      const patch = { vendorPayouts };
+      if (catKey === "internet" && state.monthData?.internetRollover?.enabled) {
+        patch.internetRollover = { ...state.monthData.internetRollover, enabled: false };
+      }
+      await updateMonthField(state.monthKey, patch);
+      playMicroSound("success"); spawnCelebration("confetti", 30); closeSheet();
+      showIsland(`บันทึกจ่าย${cat.label} (${formatBaht(amount)}) เรียบร้อย!`, "🏦");
+    } catch (err) {
+      console.error("save vendor payout failed:", err);
+      saveBtn.disabled = false;
+      saveBtn.textContent = `✅ ยืนยันจ่าย${cat.label}เรียบร้อยแล้ว`;
+      showIsland("บันทึกไม่สำเร็จ กรุณาลองใหม่", "⚠️");
     }
-    playMicroSound("success"); spawnCelebration("confetti", 30); closeSheet();
-    showIsland(`บันทึกจ่าย${cat.label} (${formatBaht(amount)}) เรียบร้อย!`, "🏦");
-    await updateMonthField(state.monthKey, patch);
   });
 
   body.querySelector("#vpCancelPaidBtn")?.addEventListener("click", async () => {
@@ -2530,35 +2612,75 @@ function openFuelPaySheet(memberId, weekNum) {
   const body = document.getElementById("sheetBody");
   setTimeout(() => renderPromptPayQr(body.querySelector("#fpQrCanvas"), fl.perPerson), 40);
   body.querySelector("#fpCopyPpBtn").addEventListener("click", copyPromptPayId);
-  body.querySelector("#fpSlipInput").addEventListener("change", async (e) => {
+  let pendingFpEntry = null;
+  body.querySelector("#fpSlipInput").addEventListener("change", (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const statusEl = body.querySelector("#fpOcrStatus");
     const imgEl = body.querySelector("#fpSlipPreview");
-    statusEl.classList.remove("hidden"); statusEl.textContent = "🗜️ กำลังย่อภาพ & สแกน OCR...";
-    const compressed = await compressSlipImage(file);
-    imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
-    const ocr = await scanSlipAmount(compressed.dataUrl);
-    statusEl.textContent = ocr.amount ? `✅ อ่านยอดจากสลิปได้ ${formatBaht(ocr.amount)}` : "✅ อัปโหลดสลิปเรียบร้อย";
-    try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
+    statusEl.classList.remove("hidden");
+    statusEl.textContent = "⏳ กำลังอัปโหลดและสแกนยอด • เวลา • รายละเอียด...";
+    pendingFpEntry = startSlipFileUpload(file, {
+      runOcr: true,
+      onUpdate: (ent) => {
+        if (ent.dataUrl) {
+          imgEl.src = ent.dataUrl;
+          imgEl.classList.remove("hidden");
+        }
+        if (ent.uploadDone) uploadedSlipUrl = ent.url;
+        statusEl.innerHTML = `<div class="${ent.uploadDone ? "t-success" : "t-accent"}">${ent.uploadDone ? "✅ อัปโหลดสลิปพร้อมบันทึก" : "⏳ กำลังอัปโหลดสลิป..."}</div>${formatSlipOcrBadgesHtml(ent)}`;
+      }
+    });
   });
   body.querySelector("#fpConfirmBtn").addEventListener("click", async () => {
-    const fp = buildSlipFingerprint({ amount: fl.perPerson, dateStr: getThaiTodayStr(), note: `fuel_w${weekNum}_${memberId}` });
-    const existingHashes = state.monthData?.slipHashes || [];
-    if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) { playMicroSound("alert"); triggerHaptic([35, 45, 35]); return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫"); }
-    const fuelRounds = structuredClone(state.monthData?.fuelRounds || {});
-    const curRound = fuelRounds[String(weekNum)] || { weekNum, totalAmount: fl.totalAmount, note: fl.note, completed: false, paidMembers: {} };
-    if (!curRound.paidMembers) curRound.paidMembers = {};
-    curRound.paidMembers[memberId] = { paid: true, amount: fl.perPerson, date: getThaiTodayStr(), slipUrl: uploadedSlipUrl };
-    fuelRounds[String(weekNum)] = curRound;
-    const stats = { ...(state.globalData?.stats || {}) };
-    const uStat = getMemberStats(memberId);
-    uStat.fastPay = (uStat.fastPay || 0) + 1;
-    if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
-    stats[memberId] = uStat;
-    playMicroSound("success"); spawnCelebration("confetti", 28); closeSheet();
-    showIsland(`${member.name} เติมเข้าถัง +${formatBaht(fl.perPerson)} แล้ว!`, "⛽");
-    await Promise.all([updateMonthField(state.monthKey, { fuelRounds, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
+    const confirmBtn = body.querySelector("#fpConfirmBtn");
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "⏳ กำลังบันทึก...";
+    try {
+      if (pendingFpEntry) {
+        await pendingFpEntry.readyPromise;
+        uploadedSlipUrl = pendingFpEntry.url || uploadedSlipUrl;
+      }
+      const fp = buildSlipFingerprint({
+        amount: fl.perPerson,
+        dateStr: pendingFpEntry?.ocrDate || getThaiTodayStr(),
+        note: `fuel_w${weekNum}_${memberId}`,
+        imageHash: pendingFpEntry?.imageHash || ""
+      });
+      const existingHashes = state.monthData?.slipHashes || [];
+      if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
+        playMicroSound("alert");
+        triggerHaptic([35, 45, 35]);
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = `✅ ยืนยันโอนค่าน้ำมัน ${formatBaht(fl.perPerson)}`;
+        return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫");
+      }
+      const fuelRounds = structuredClone(state.monthData?.fuelRounds || {});
+      const curRound = fuelRounds[String(weekNum)] || { weekNum, totalAmount: fl.totalAmount, note: fl.note, completed: false, paidMembers: {} };
+      if (!curRound.paidMembers) curRound.paidMembers = {};
+      curRound.paidMembers[memberId] = {
+        paid: true,
+        amount: fl.perPerson,
+        date: pendingFpEntry?.ocrDate || getThaiTodayStr(),
+        slipTime: pendingFpEntry?.ocrTime || getCurrentTimeStr(),
+        detail: pendingFpEntry?.ocrDetail || "",
+        slipUrl: uploadedSlipUrl
+      };
+      fuelRounds[String(weekNum)] = curRound;
+      const stats = { ...(state.globalData?.stats || {}) };
+      const uStat = getMemberStats(memberId);
+      uStat.fastPay = (uStat.fastPay || 0) + 1;
+      if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
+      stats[memberId] = uStat;
+      await Promise.all([updateMonthField(state.monthKey, { fuelRounds, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
+      playMicroSound("success"); spawnCelebration("confetti", 28); closeSheet();
+      showIsland(`${member.name} เติมเข้าถัง +${formatBaht(fl.perPerson)} แล้ว!`, "⛽");
+    } catch (err) {
+      console.error("save fuel payment failed:", err);
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = `✅ ยืนยันโอนค่าน้ำมัน ${formatBaht(fl.perPerson)}`;
+      showIsland("บันทึกค่าน้ำมันไม่สำเร็จ กรุณาลองใหม่", "⚠️");
+    }
   });
 }
 
@@ -2566,6 +2688,9 @@ function openFundWithdrawSheet() {
   playMicroSound("tap");
   const attachedSlips = [];
   let isSaving = false;
+  let userEditedItems = false;
+  let userEditedDate = false;
+  let userEditedTime = false;
   let draftItems = [{ name: "", category: "supplies", amount: "" }];
   openSheet(
     "💸 เบิกเงินจากกองกลาง",
@@ -2574,16 +2699,22 @@ function openFundWithdrawSheet() {
 
       <div class="space-y-2">
         <div class="flex items-center justify-between gap-2">
-          <label class="text-[11px] font-bold t-muted">📎 แนบสลิปใบเสร็จ (แนบได้มากกว่า 1 ใบ)</label>
+          <label class="text-[11px] font-bold t-muted">📎 แนบสลิปใบเสร็จ (สแกนยอด • เวลา • รายละเอียด &amp; จัดกลุ่มอัตโนมัติ)</label>
           <span id="fwSlipCountBadge" class="text-[10px] font-bold t-accent">0 สลิป</span>
         </div>
         <input id="fwSlipInput" type="file" accept="image/*" multiple class="hidden" />
         <button id="fwPickSlipBtn" type="button" class="w-full apple-sub py-2.5 px-3 rounded-xl text-xs font-bold t-accent border border-dashed active:scale-95 transition" style="border-color: var(--accent);">+ เลือกรูปสลิป / ใบเสร็จ (เลือกได้หลายใบ)</button>
         <div id="fwOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
+        <div id="fwSlipGroupSummary" class="hidden apple-sub rounded-2xl p-3 space-y-2 border" style="border-color: var(--accent);"></div>
         <div id="fwSlipPreviewList" class="space-y-2"></div>
       </div>
 
-      <div class="grid grid-cols-2 gap-2"><div><label class="text-[11px] font-bold t-muted">ยอดรวมตามสลิป (บาท)</label><input id="fwSlipTotal" type="number" step="0.01" placeholder="เช่น 451.25" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-main outline-none mt-1" /></div><div><label class="text-[11px] font-bold t-muted">วันที่</label><input id="fwDateInput" type="text" value="${getThaiTodayStr()}" class="w-full apple-sub rounded-xl px-3 py-2 text-sm t-main outline-none mt-1" /></div></div>
+      <div class="grid grid-cols-3 gap-2">
+        <div><label class="text-[11px] font-bold t-muted">ยอดรวมสลิป (฿)</label><input id="fwSlipTotal" type="number" step="0.01" placeholder="451.25" class="w-full apple-sub rounded-xl px-2.5 py-2 text-sm font-bold t-main outline-none mt-1" /></div>
+        <div><label class="text-[11px] font-bold t-muted">วันที่ทำรายการ</label><input id="fwDateInput" type="text" value="${getThaiTodayStr()}" class="w-full apple-sub rounded-xl px-2.5 py-2 text-xs font-semibold t-main outline-none mt-1" /></div>
+        <div><label class="text-[11px] font-bold t-muted">เวลาที่เกิดรายการ</label><input id="fwTimeInput" type="text" value="${getCurrentTimeStr()}" placeholder="HH:mm" class="w-full apple-sub rounded-xl px-2.5 py-2 text-xs font-semibold t-main outline-none mt-1" /></div>
+      </div>
+
       <div class="apple-sub rounded-2xl p-3 space-y-2"><label class="flex items-center gap-2 cursor-pointer"><input id="fwHasPersonal" type="checkbox" class="w-4 h-4 accent-sky-400" /><span class="text-xs font-bold t-warning">✂️ แยกเงินส่วนตัวออกจากบิลนี้ (ซื้อของตัวเองรวมในสลิป)</span></label><div id="fwPersonalFields" class="hidden grid grid-cols-2 gap-2 pt-1"><input id="fwPersonalAmt" type="number" step="0.01" placeholder="ยอดส่วนตัว (เช่น 75)" class="apple-sub rounded-xl px-2.5 py-2 text-xs font-bold t-warning outline-none" /><input id="fwPersonalNote" type="text" placeholder="รายละเอียดของส่วนตัว" class="apple-sub rounded-xl px-2.5 py-2 text-xs t-main outline-none" /></div></div>
       <div class="space-y-2"><div class="flex items-center justify-between"><span class="text-xs font-bold t-main">🛒 รายการสินค้าที่ซื้อเข้าบ้าน</span><button id="fwAddItemBtn" type="button" class="px-2.5 py-1 rounded-xl text-[11px] font-bold" style="background: var(--accent-soft); color: var(--accent);">+ เพิ่มสินค้า</button></div><div id="fwItemsContainer" class="space-y-2"></div></div>
       <div class="apple-sub rounded-2xl p-3.5 space-y-1"><div class="flex justify-between text-xs"><span class="t-muted">ยอดรวมสินค้าที่ระบุ:</span><strong id="fwItemsSumText" class="t-main">0 ฿</strong></div><div class="flex justify-between text-sm font-black pt-1 border-t" style="border-color: var(--card-border);"><span class="t-accent">ยอดเบิกกองกลางจริง:</span><span id="fwNetAmountText" class="t-accent">0 ฿</span></div></div>
@@ -2595,8 +2726,11 @@ function openFundWithdrawSheet() {
   const pickSlipBtn = body.querySelector("#fwPickSlipBtn");
   const slipCountBadge = body.querySelector("#fwSlipCountBadge");
   const ocrStatusEl = body.querySelector("#fwOcrStatus");
+  const groupSummaryEl = body.querySelector("#fwSlipGroupSummary");
   const previewListEl = body.querySelector("#fwSlipPreviewList");
   const slipTotalEl = body.querySelector("#fwSlipTotal");
+  const dateInputEl = body.querySelector("#fwDateInput");
+  const timeInputEl = body.querySelector("#fwTimeInput");
   const hasPersonalEl = body.querySelector("#fwHasPersonal");
   const personalFieldsEl = body.querySelector("#fwPersonalFields");
   const personalAmtEl = body.querySelector("#fwPersonalAmt");
@@ -2613,6 +2747,49 @@ function openFundWithdrawSheet() {
     return { itemsSum, slipTotal: slipTotal || itemsSum, personalAmt, netAmount: netFromSlip };
   };
 
+  const applyGroupedSlipsToItems = (force = false) => {
+    if (!force && userEditedItems) return;
+    if (attachedSlips.length === 0) return;
+    const groups = groupSlipsByCategory(attachedSlips);
+    const nextItems = groups.map((g) => ({
+      category: g.category,
+      name: g.details.length > 0 ? g.details.join(", ") : g.label.replace(/^[^\s]+\s+/, ""),
+      amount: g.totalAmount > 0 ? String(g.totalAmount) : ""
+    }));
+    if (nextItems.length > 0) {
+      draftItems = nextItems;
+      renderItemRows();
+    }
+  };
+
+  const renderGroupSummary = () => {
+    if (attachedSlips.length > 0) {
+      const groups = groupSlipsByCategory(attachedSlips);
+      groupSummaryEl.classList.remove("hidden");
+      groupSummaryEl.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-extrabold t-accent">🏷️ จัดกลุ่มสลิปอัตโนมัติ (${groups.length} กลุ่ม)</span>
+          <button id="fwApplyGroupsBtn" type="button" class="px-2 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">✨ ใส่ลงรายการสินค้า</button>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          ${groups.map((g) => `
+            <span class="apple-sub px-2 py-1 rounded-xl text-[10px] font-bold t-main">
+              ${g.label} • ${g.count} ใบ${g.totalAmount > 0 ? ` (${formatBaht(g.totalAmount)})` : ""}
+            </span>`).join("")}
+        </div>`;
+      groupSummaryEl.querySelector("#fwApplyGroupsBtn")?.addEventListener("click", () => {
+        playMicroSound("tap");
+        userEditedItems = false;
+        applyGroupedSlipsToItems(true);
+        renderGroupSummary();
+        showIsland("จัดกลุ่มสลิปลงรายการสินค้าแล้ว", "🏷️");
+      });
+    } else {
+      groupSummaryEl.classList.add("hidden");
+      groupSummaryEl.innerHTML = "";
+    }
+  };
+
   const renderSlipPreviews = () => {
     slipCountBadge.textContent = `${attachedSlips.length} สลิป`;
     pickSlipBtn.textContent = attachedSlips.length > 0
@@ -2624,14 +2801,14 @@ function openFundWithdrawSheet() {
 
     if (ocrSum > 0) {
       ocrStatusEl.classList.remove("hidden");
-      ocrStatusEl.innerHTML = `<button id="fwUseOcrSumBtn" type="button" class="underline font-bold">✨ อ่านยอดรวมจากสลิปได้ ${formatBaht(ocrSum)} — แตะเพื่อกรอกลงช่องยอดรวม</button>`;
+      ocrStatusEl.innerHTML = `<button id="fwUseOcrSumBtn" type="button" class="underline font-bold">✨ สแกนยอดรวมจากสลิปได้ ${formatBaht(ocrSum)} — แตะเพื่อกรอกลงช่องยอดรวม</button>`;
       ocrStatusEl.querySelector("#fwUseOcrSumBtn")?.addEventListener("click", () => {
         slipTotalEl.value = ocrSum;
         calcNet();
       });
     } else if (anyUploading) {
       ocrStatusEl.classList.remove("hidden");
-      ocrStatusEl.textContent = "⏳ กำลังย่อภาพและอัปโหลดสลิป...";
+      ocrStatusEl.textContent = "⏳ กำลังย่อภาพ อัปโหลด และสแกนสลิป...";
     } else if (attachedSlips.length > 0) {
       ocrStatusEl.classList.remove("hidden");
       ocrStatusEl.textContent = `✅ อัปโหลดสลิปครบ ${attachedSlips.length} ใบแล้ว`;
@@ -2640,18 +2817,30 @@ function openFundWithdrawSheet() {
       ocrStatusEl.textContent = "";
     }
 
+    // Grouped summary card (จัดกลุ่มสลิปตามหมวดหมู่เบิกกองกลาง)
+    renderGroupSummary();
+
     previewListEl.innerHTML = attachedSlips.map((s, idx) => `
-      <div class="apple-sub rounded-xl p-2 flex items-center gap-2.5">
-        ${s.dataUrl
-          ? `<img src="${s.dataUrl}" alt="สลิป ${idx + 1}" class="w-11 h-11 rounded-lg object-cover flex-shrink-0 border" style="border-color: var(--card-border);" />`
-          : `<div class="w-11 h-11 rounded-lg apple-sub flex items-center justify-center text-sm flex-shrink-0">🖼️</div>`}
-        <div class="min-w-0 flex-1">
-          <div class="text-xs font-bold t-main truncate">ใบเสร็จ / สลิปที่ ${idx + 1}</div>
-          <div class="text-[10px] ${s.uploadDone ? "t-success" : "t-accent"}">
-            ${s.uploadDone ? "✅ อัปโหลดพร้อมบันทึก" : "⏳ กำลังอัปโหลด..."}${s.ocrAmount ? ` • อ่านได้ ${formatBaht(s.ocrAmount)}` : (!s.ocrDone ? " • กำลังสแกนยอด" : "")}
+      <div class="apple-sub rounded-xl p-2.5 space-y-2">
+        <div class="flex items-start gap-2.5">
+          ${s.dataUrl
+            ? `<img src="${s.dataUrl}" alt="สลิป ${idx + 1}" class="w-12 h-12 rounded-lg object-cover flex-shrink-0 border" style="border-color: var(--card-border);" />`
+            : `<div class="w-12 h-12 rounded-lg apple-sub flex items-center justify-center text-sm flex-shrink-0">🖼️</div>`}
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-xs font-bold t-main truncate">ใบเสร็จ / สลิปที่ ${idx + 1}</span>
+              <span class="text-[10px] font-semibold ${s.uploadDone ? "t-success" : "t-accent"} flex-shrink-0">${s.uploadDone ? "✅ พร้อม" : "⏳ อัปโหลด"}</span>
+            </div>
+            ${formatSlipOcrBadgesHtml(s, { showCategory: false })}
           </div>
+          <button type="button" data-fw-rm-slip="${s.id}" class="apple-sub w-7 h-7 rounded-lg text-xs font-bold t-danger flex-shrink-0">✕</button>
         </div>
-        <button type="button" data-fw-rm-slip="${s.id}" class="apple-sub w-7 h-7 rounded-lg text-xs font-bold t-danger flex-shrink-0">✕</button>
+        <div class="grid grid-cols-2 gap-1.5 pt-1 border-t" style="border-color: var(--card-border);">
+          <select data-fw-slip-cat="${s.id}" class="apple-sub rounded-lg px-2 py-1 text-[11px] font-bold t-main outline-none" style="background: var(--card-solid);">
+            ${WITHDRAW_CATEGORIES.map((c) => `<option value="${c.id}" ${c.id === (s.category || "other") ? "selected" : ""}>${c.label}</option>`).join("")}
+          </select>
+          <input data-fw-slip-detail="${s.id}" type="text" value="${escapeHtml(s.detail || "")}" placeholder="รายละเอียดสลิป..." class="apple-sub rounded-lg px-2 py-1 text-[11px] t-main outline-none" />
+        </div>
       </div>`).join("");
 
     previewListEl.querySelectorAll("[data-fw-rm-slip]").forEach((btn) => {
@@ -2660,6 +2849,36 @@ function openFundWithdrawSheet() {
         const i = attachedSlips.findIndex((x) => x.id === btn.getAttribute("data-fw-rm-slip"));
         if (i !== -1) attachedSlips.splice(i, 1);
         renderSlipPreviews();
+        applyGroupedSlipsToItems(false);
+      });
+    });
+
+    previewListEl.querySelectorAll("[data-fw-slip-cat]").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        const target = attachedSlips.find((x) => x.id === sel.getAttribute("data-fw-slip-cat"));
+        if (!target) return;
+        target.category = sel.value;
+        target.userPickedCategory = true;
+        renderSlipPreviews();
+        applyGroupedSlipsToItems(false);
+      });
+    });
+
+    previewListEl.querySelectorAll("[data-fw-slip-detail]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const target = attachedSlips.find((x) => x.id === inp.getAttribute("data-fw-slip-detail"));
+        if (!target) return;
+        target.detail = inp.value;
+        target.userEditedDetail = true;
+        if (!target.userPickedCategory && inp.value.trim()) {
+          const cls = classifyWithdrawCategory(inp.value);
+          if (cls.category && cls.category !== "other") {
+            target.category = cls.category;
+            const catSel = previewListEl.querySelector(`[data-fw-slip-cat="${target.id}"]`);
+            if (catSel) catSel.value = cls.category;
+          }
+        }
+        renderGroupSummary();
       });
     });
   };
@@ -2672,19 +2891,21 @@ function openFundWithdrawSheet() {
           <input data-item-amt="${idx}" type="number" step="0.01" value="${it.amount}" placeholder="ราคา (฿)" class="apple-sub rounded-lg px-2 py-1.5 text-xs font-bold t-accent w-24 outline-none" />
           ${draftItems.length > 1 ? `<button type="button" data-item-del="${idx}" class="apple-sub px-2 rounded-lg text-xs t-danger">✕</button>` : ""}
         </div>
-        <input data-item-name="${idx}" type="text" value="${it.name}" placeholder="ชื่อสินค้า / รายละเอียด" class="w-full apple-sub rounded-lg px-2.5 py-1.5 text-xs t-main outline-none" />
+        <input data-item-name="${idx}" type="text" value="${escapeHtml(it.name || "")}" placeholder="ชื่อสินค้า / รายละเอียด" class="w-full apple-sub rounded-lg px-2.5 py-1.5 text-xs t-main outline-none" />
       </div>`).join("");
-    itemsContainer.querySelectorAll("[data-item-cat]").forEach((el) => el.addEventListener("change", () => { draftItems[el.dataset.itemCat].category = el.value; }));
-    itemsContainer.querySelectorAll("[data-item-name]").forEach((el) => el.addEventListener("input", () => { draftItems[el.dataset.itemName].name = el.value; }));
-    itemsContainer.querySelectorAll("[data-item-amt]").forEach((el) => el.addEventListener("input", () => { draftItems[el.dataset.itemAmt].amount = el.value; calcNet(); }));
-    itemsContainer.querySelectorAll("[data-item-del]").forEach((el) => el.addEventListener("click", () => { draftItems.splice(Number(el.dataset.itemDel), 1); renderItemRows(); calcNet(); }));
+    itemsContainer.querySelectorAll("[data-item-cat]").forEach((el) => el.addEventListener("change", () => { userEditedItems = true; draftItems[el.dataset.itemCat].category = el.value; }));
+    itemsContainer.querySelectorAll("[data-item-name]").forEach((el) => el.addEventListener("input", () => { userEditedItems = true; draftItems[el.dataset.itemName].name = el.value; }));
+    itemsContainer.querySelectorAll("[data-item-amt]").forEach((el) => el.addEventListener("input", () => { userEditedItems = true; draftItems[el.dataset.itemAmt].amount = el.value; calcNet(); }));
+    itemsContainer.querySelectorAll("[data-item-del]").forEach((el) => el.addEventListener("click", () => { userEditedItems = true; draftItems.splice(Number(el.dataset.itemDel), 1); renderItemRows(); calcNet(); }));
     calcNet();
   };
 
-  body.querySelector("#fwAddItemBtn").addEventListener("click", () => { playMicroSound("tap"); draftItems.push({ name: "", category: "supplies", amount: "" }); renderItemRows(); });
+  body.querySelector("#fwAddItemBtn").addEventListener("click", () => { playMicroSound("tap"); userEditedItems = true; draftItems.push({ name: "", category: "supplies", amount: "" }); renderItemRows(); });
   hasPersonalEl.addEventListener("change", () => { personalFieldsEl.classList.toggle("hidden", !hasPersonalEl.checked); calcNet(); });
   slipTotalEl.addEventListener("input", calcNet);
   personalAmtEl.addEventListener("input", calcNet);
+  dateInputEl.addEventListener("input", () => { userEditedDate = true; });
+  timeInputEl.addEventListener("input", () => { userEditedTime = true; });
 
   pickSlipBtn.addEventListener("click", () => {
     playMicroSound("tap");
@@ -2698,9 +2919,15 @@ function openFundWithdrawSheet() {
     files.forEach((file) => {
       const entry = startSlipFileUpload(file, {
         onUpdate: (updated) => {
-          if (updated.ocrAmount && !(parseFloat(slipTotalEl.value) > 0) && attachedSlips.length === 1) {
-            slipTotalEl.value = updated.ocrAmount;
-            calcNet();
+          if (updated.ocrDone) {
+            const totalOcr = Math.round(attachedSlips.reduce((sum, x) => sum + (Number(x.ocrAmount) || 0), 0) * 100) / 100;
+            if (totalOcr > 0 && !(parseFloat(slipTotalEl.value) > 0)) {
+              slipTotalEl.value = totalOcr;
+              calcNet();
+            }
+            if (updated.ocrDate && !userEditedDate) dateInputEl.value = updated.ocrDate;
+            if (updated.ocrTime && !userEditedTime) timeInputEl.value = updated.ocrTime;
+            applyGroupedSlipsToItems(false);
           }
           renderSlipPreviews();
         },
@@ -2716,7 +2943,8 @@ function openFundWithdrawSheet() {
     const { slipTotal, personalAmt, netAmount } = calcNet();
     if (netAmount <= 0) return showIsland("กรุณากรอกยอดเบิกเข้าบ้านให้มากกว่า 0 บาท", "⚠️");
     const memberId = body.querySelector("#fwMemberSelect").value;
-    const dateStr = body.querySelector("#fwDateInput").value.trim() || getThaiTodayStr();
+    const dateStr = dateInputEl.value.trim() || getThaiTodayStr();
+    const timeStr = timeInputEl.value.trim() || getCurrentTimeStr();
     const personalNote = body.querySelector("#fwPersonalNote").value.trim();
     const validItems = draftItems.map((it) => ({ name: it.name.trim() || WITHDRAW_CATEGORIES.find((c) => c.id === it.category)?.label || "ของใช้บ้าน", category: it.category, amount: parseFloat(it.amount) || 0 })).filter((it) => it.name);
 
@@ -2747,15 +2975,16 @@ function openFundWithdrawSheet() {
         newHashes.push(fp);
       }
 
-      const nowTime = getCurrentTimeStr();
       const slipsPayload = attachedSlips
         .filter((s) => s.url)
         .map((s) => ({
           url: s.url,
           date: s.ocrDate || dateStr,
-          slipTime: s.ocrTime || nowTime,
+          slipTime: s.ocrTime || timeStr,
           amount: Number(s.ocrAmount) || 0,
-          imageHash: s.imageHash || ""
+          imageHash: s.imageHash || "",
+          detail: (s.detail || s.ocrDetail || "").trim(),
+          category: s.category || s.ocrCategory || "other"
         }));
 
       const saved = await appendFundWithdrawal(
@@ -2764,6 +2993,7 @@ function openFundWithdrawSheet() {
           id: `fw_${Date.now()}`,
           memberId,
           date: dateStr,
+          slipTime: slipsPayload[0]?.slipTime || timeStr,
           slipTotal,
           personalAmount: personalAmt,
           personalNote,
@@ -2812,6 +3042,7 @@ function openWithdrawalSlipsSheet(withdrawalId) {
   if (!w) return showIsland("ไม่พบรายการเบิกเงินนี้", "⚠️");
   const member = getMemberById(w.memberId);
   const slips = getWithdrawalSlips(w);
+  const groupedSaved = groupSlipsByCategory(slips);
   const extraUploads = [];
   let isSaving = false;
 
@@ -2819,7 +3050,7 @@ function openWithdrawalSlipsSheet(withdrawalId) {
     `💸 สลิปเบิกกองกลาง • ${member.name}`,
     `<div class="space-y-3">
       <div class="apple-sub rounded-2xl p-3 space-y-1 text-xs">
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <span class="t-muted">รายการสินค้า</span>
           <span class="font-bold t-main text-right">${escapeHtml(w.summaryText || "เบิกกองกลาง")}</span>
         </div>
@@ -2828,10 +3059,18 @@ function openWithdrawalSlipsSheet(withdrawalId) {
           <span class="font-black t-danger">-${formatBaht(w.amount)}</span>
         </div>
         <div class="flex items-center justify-between">
-          <span class="t-muted">ผู้เบิก / วันที่</span>
-          <span class="t-main font-semibold">${member.emoji} ${member.name} • ${w.date || "-"}</span>
+          <span class="t-muted">ผู้เบิก / วันเวลา</span>
+          <span class="t-main font-semibold">${member.emoji} ${member.name} • ${[w.date, w.slipTime].filter(Boolean).join(" ") || "-"}</span>
         </div>
       </div>
+
+      ${groupedSaved.length > 0 ? `
+        <div class="flex flex-wrap gap-1.5">
+          ${groupedSaved.map((g) => `
+            <span class="apple-sub px-2.5 py-1 rounded-xl text-[10px] font-bold t-accent">
+              ${g.label} • ${g.count} ใบ${g.totalAmount > 0 ? ` (${formatBaht(g.totalAmount)})` : ""}
+            </span>`).join("")}
+        </div>` : ""}
 
       <div class="space-y-2">
         <div class="flex items-center justify-between">
@@ -2841,10 +3080,15 @@ function openWithdrawalSlipsSheet(withdrawalId) {
           ? `<div class="apple-sub rounded-2xl p-3 text-center text-xs t-muted">ยังไม่มีสลิปใบเสร็จที่แนบในรายการนี้</div>`
           : slips.map((s, idx) => `
               <div class="apple-sub rounded-2xl p-2.5 space-y-2">
-                <div class="flex items-center justify-between text-[11px]">
-                  <span class="font-bold t-main">ใบเสร็จ / สลิปที่ ${idx + 1}</span>
+                <div class="flex items-center justify-between text-[11px] gap-2">
+                  <span class="font-bold t-main">ใบเสร็จ #${idx + 1} • ${getWithdrawCategoryLabel(s.category)}</span>
                   <span class="t-muted">${[s.date, s.slipTime].filter(Boolean).join(" ") || "-"}</span>
                 </div>
+                ${(s.detail || Number(s.amount) > 0) ? `
+                  <div class="flex flex-wrap gap-1 text-[10px]">
+                    ${Number(s.amount) > 0 ? `<span class="px-1.5 py-0.5 rounded-md font-bold" style="background: rgba(52, 211, 153, 0.16); color: var(--success);">💰 ${formatBaht(s.amount)}</span>` : ""}
+                    ${s.detail ? `<span class="px-1.5 py-0.5 rounded-md t-main" style="background: var(--card-sub);">📝 ${escapeHtml(s.detail)}</span>` : ""}
+                  </div>` : ""}
                 <img src="${s.url}" alt="สลิปเบิกเงินที่ ${idx + 1}" class="max-h-56 rounded-xl mx-auto object-contain" />
                 <div class="flex gap-2">
                   <a href="${s.url}" target="_blank" rel="noopener noreferrer" class="apple-sub flex-1 text-center py-1.5 rounded-xl text-[11px] font-bold t-accent">🔗 เปิดรูปเต็ม</a>
@@ -2866,7 +3110,7 @@ function openWithdrawalSlipsSheet(withdrawalId) {
 
       <button id="wsDeleteTxBtn" type="button" class="w-full apple-sub py-2.5 rounded-2xl text-xs font-bold t-danger border active:scale-95 transition" style="border-color: rgba(239, 68, 68, 0.35);">🗑️ ลบรายการเบิกเงินนี้ทั้งรายการ (-${formatBaht(w.amount)})</button>
     </div>`,
-    `เบิกเมื่อ ${w.date || "-"} • ${slips.length} สลิป`
+    `เบิกเมื่อ ${[w.date, w.slipTime].filter(Boolean).join(" ") || "-"} • ${slips.length} สลิป`
   );
 
   const body = document.getElementById("sheetBody");
@@ -2879,13 +3123,24 @@ function openWithdrawalSlipsSheet(withdrawalId) {
   const renderExtras = () => {
     countEl.textContent = `${extraUploads.length} ใบ`;
     previewList.innerHTML = extraUploads.map((s, idx) => `
-      <div class="apple-sub rounded-xl p-2 flex items-center gap-2">
-        ${s.dataUrl ? `<img src="${s.dataUrl}" alt="สลิปเพิ่ม ${idx + 1}" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" />` : `<div class="w-10 h-10 rounded-lg apple-sub flex items-center justify-center">🖼️</div>`}
-        <div class="min-w-0 flex-1">
-          <div class="text-[11px] font-bold t-main">สลิปใหม่ #${idx + 1}</div>
-          <div class="text-[10px] ${s.uploadDone ? "t-success" : "t-accent"}">${s.uploadDone ? "✅ พร้อมบันทึก" : "⏳ กำลังอัปโหลด..."}${s.ocrAmount ? ` • ${formatBaht(s.ocrAmount)}` : ""}</div>
+      <div class="apple-sub rounded-xl p-2 space-y-1.5">
+        <div class="flex items-start gap-2">
+          ${s.dataUrl ? `<img src="${s.dataUrl}" alt="สลิปเพิ่ม ${idx + 1}" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" />` : `<div class="w-10 h-10 rounded-lg apple-sub flex items-center justify-center">🖼️</div>`}
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] font-bold t-main">สลิปใหม่ #${idx + 1}</span>
+              <span class="text-[10px] ${s.uploadDone ? "t-success" : "t-accent"}">${s.uploadDone ? "✅ พร้อม" : "⏳ อัปโหลด"}</span>
+            </div>
+            ${formatSlipOcrBadgesHtml(s, { showCategory: false })}
+          </div>
+          <button type="button" data-ws-rm="${s.id}" class="apple-sub w-7 h-7 rounded-lg text-xs font-bold t-danger">✕</button>
         </div>
-        <button type="button" data-ws-rm="${s.id}" class="apple-sub w-7 h-7 rounded-lg text-xs font-bold t-danger">✕</button>
+        <div class="grid grid-cols-2 gap-1.5">
+          <select data-ws-cat="${s.id}" class="apple-sub rounded-lg px-2 py-1 text-[10px] font-bold t-main outline-none" style="background: var(--card-solid);">
+            ${WITHDRAW_CATEGORIES.map((c) => `<option value="${c.id}" ${c.id === (s.category || "other") ? "selected" : ""}>${c.label}</option>`).join("")}
+          </select>
+          <input data-ws-detail="${s.id}" type="text" value="${escapeHtml(s.detail || "")}" placeholder="รายละเอียด..." class="apple-sub rounded-lg px-2 py-1 text-[10px] t-main outline-none" />
+        </div>
       </div>`).join("");
     previewList.querySelectorAll("[data-ws-rm]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2893,6 +3148,18 @@ function openWithdrawalSlipsSheet(withdrawalId) {
         const i = extraUploads.findIndex((x) => x.id === btn.getAttribute("data-ws-rm"));
         if (i !== -1) extraUploads.splice(i, 1);
         renderExtras();
+      });
+    });
+    previewList.querySelectorAll("[data-ws-cat]").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        const target = extraUploads.find((x) => x.id === sel.getAttribute("data-ws-cat"));
+        if (target) { target.category = sel.value; target.userPickedCategory = true; }
+      });
+    });
+    previewList.querySelectorAll("[data-ws-detail]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const target = extraUploads.find((x) => x.id === inp.getAttribute("data-ws-detail"));
+        if (target) { target.detail = inp.value; target.userEditedDetail = true; }
       });
     });
   };
@@ -2959,7 +3226,9 @@ function openWithdrawalSlipsSheet(withdrawalId) {
           date: s.ocrDate || todayStr,
           slipTime: s.ocrTime || nowTime,
           amount: Number(s.ocrAmount) || 0,
-          imageHash: s.imageHash || ""
+          imageHash: s.imageHash || "",
+          detail: (s.detail || s.ocrDetail || "").trim(),
+          category: s.category || s.ocrCategory || "other"
         }));
 
       const saved = await addSlipsToFundWithdrawal(state.monthKey, {
@@ -3111,12 +3380,8 @@ function openHousePaySheet(memberId) {
           imgEl.src = ent.dataUrl;
           imgEl.classList.remove("hidden");
         }
-        if (ent.uploadDone) {
-          uploadedSlipUrl = ent.url;
-          statusEl.textContent = ent.ocrAmount
-            ? `✅ พร้อมบันทึก • OCR ${formatBaht(ent.ocrAmount)}`
-            : "✅ อัปโหลดสลิปพร้อมบันทึก";
-        }
+        if (ent.uploadDone) uploadedSlipUrl = ent.url;
+        statusEl.innerHTML = `<div class="${ent.uploadDone ? "t-success" : "t-accent"}">${ent.uploadDone ? "✅ อัปโหลดสลิปพร้อมบันทึก" : "⏳ กำลังอัปโหลดสลิป..."}</div>${formatSlipOcrBadgesHtml(ent)}`;
       }
     });
   });
@@ -3133,7 +3398,7 @@ function openHousePaySheet(memberId) {
       }
       const fp = buildSlipFingerprint({
         amount: sum,
-        dateStr: getThaiTodayStr(),
+        dateStr: pendingHpEntry?.ocrDate || getThaiTodayStr(),
         note: `bill_${member.id}_${ids.join("_")}`,
         imageHash: pendingHpEntry?.imageHash || ""
       });
@@ -3149,7 +3414,20 @@ function openHousePaySheet(memberId) {
       if (!memberBills[member.id]) memberBills[member.id] = { rent: false, water: false, electric: false, internet: false };
       ids.forEach((k) => { memberBills[member.id][k] = true; });
       const labelStr = payMode === "all" ? "จ่ายบิลรวมทุกหมวด" : items.map((c) => c.label).join(", ");
-      const billTransactions = [...allMemberBillSlips, { id: `btx_${Date.now()}`, memberId: member.id, amount: sum, date: getThaiTodayStr(), label: labelStr, slipUrl: uploadedSlipUrl, url: uploadedSlipUrl }];
+      const billTransactions = [
+        ...allMemberBillSlips,
+        {
+          id: `btx_${Date.now()}`,
+          memberId: member.id,
+          amount: sum,
+          date: pendingHpEntry?.ocrDate || getThaiTodayStr(),
+          slipTime: pendingHpEntry?.ocrTime || getCurrentTimeStr(),
+          detail: pendingHpEntry?.ocrDetail || "",
+          label: labelStr,
+          slipUrl: uploadedSlipUrl,
+          url: uploadedSlipUrl
+        }
+      ];
       const allFourPaid = BILL_CATEGORIES.every((c) => Boolean(memberBills[member.id][c.key]));
       const stats = { ...(state.globalData?.stats || {}) };
       const uStat = getMemberStats(member.id);
@@ -3263,16 +3541,16 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
     }
 
     slipListEl.innerHTML = attachedSlips.map((s, idx) => `
-      <div class="apple-sub rounded-xl p-2 flex items-center gap-2.5">
+      <div class="apple-sub rounded-xl p-2 flex items-start gap-2.5">
         ${s.dataUrl
           ? `<img src="${s.dataUrl}" alt="สลิป ${idx + 1}" class="w-12 h-12 rounded-lg object-cover flex-shrink-0 border" style="border-color: var(--card-border);" />`
           : `<div class="w-12 h-12 rounded-lg apple-sub flex items-center justify-center text-base flex-shrink-0">🖼️</div>`}
         <div class="min-w-0 flex-1">
-          <div class="text-xs font-bold t-main">สลิปที่ ${idx + 1}</div>
-          <div class="text-[10px] font-semibold ${s.uploadDone ? "t-success" : "t-accent"}">
-            ${s.uploadDone ? "✅ อัปโหลดพร้อมบันทึก" : "⏳ กำลังอัปโหลดรูป..."}
-            ${s.ocrAmount ? ` • OCR ${formatBaht(s.ocrAmount)}` : (!s.ocrDone ? " • สแกนยอด..." : "")}
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-xs font-bold t-main">สลิปที่ ${idx + 1}</span>
+            <span class="text-[10px] font-semibold ${s.uploadDone ? "t-success" : "t-accent"} flex-shrink-0">${s.uploadDone ? "✅ พร้อม" : "⏳ อัปโหลด"}</span>
           </div>
+          ${formatSlipOcrBadgesHtml(s)}
         </div>
         <button type="button" data-wf-remove-slip="${s.id}" class="apple-sub w-7 h-7 rounded-lg text-xs font-bold t-danger flex-shrink-0">✕</button>
       </div>`).join("");
@@ -3346,7 +3624,8 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
           date: s.ocrDate || todayStr,
           slipTime: s.ocrTime || nowTime,
           amount: Number(s.ocrAmount) || 0,
-          imageHash: s.imageHash || ""
+          imageHash: s.imageHash || "",
+          detail: (s.detail || s.ocrDetail || "").trim()
         }));
 
       const newDeposit = {
@@ -3511,11 +3790,14 @@ function openMemberFundSlipsSheet(memberId, weekNum) {
   const renderExtras = () => {
     countEl.textContent = `${extraUploads.length} ใบ`;
     previewList.innerHTML = extraUploads.map((s, idx) => `
-      <div class="apple-sub rounded-xl p-2 flex items-center gap-2">
+      <div class="apple-sub rounded-xl p-2 flex items-start gap-2">
         ${s.dataUrl ? `<img src="${s.dataUrl}" alt="สลิปเพิ่ม ${idx + 1}" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" />` : `<div class="w-10 h-10 rounded-lg apple-sub flex items-center justify-center">🖼️</div>`}
         <div class="min-w-0 flex-1">
-          <div class="text-[11px] font-bold t-main">สลิปใหม่ #${idx + 1}</div>
-          <div class="text-[10px] ${s.uploadDone ? "t-success" : "t-accent"}">${s.uploadDone ? "✅ พร้อมบันทึก" : "⏳ กำลังอัปโหลด..."}${s.ocrAmount ? ` • ${formatBaht(s.ocrAmount)}` : ""}</div>
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[11px] font-bold t-main">สลิปใหม่ #${idx + 1}</span>
+            <span class="text-[10px] ${s.uploadDone ? "t-success" : "t-accent"} flex-shrink-0">${s.uploadDone ? "✅ พร้อม" : "⏳ อัปโหลด"}</span>
+          </div>
+          ${formatSlipOcrBadgesHtml(s)}
         </div>
         <button type="button" data-mfs-del="${s.id}" class="apple-sub w-7 h-7 rounded-lg text-xs font-bold t-danger">✕</button>
       </div>`).join("");
@@ -3655,7 +3937,8 @@ function openMemberFundSlipsSheet(memberId, weekNum) {
           date: s.ocrDate || todayStr,
           slipTime: s.ocrTime || nowTime,
           amount: Number(s.ocrAmount) || 0,
-          imageHash: s.imageHash || ""
+          imageHash: s.imageHash || "",
+          detail: (s.detail || s.ocrDetail || "").trim()
         }));
 
       const saved = await addSlipsToFundDeposit(state.monthKey, {
@@ -3703,38 +3986,80 @@ function openSettlementPaySheet(fromId, toId, amount) {
   const fromM = getMemberById(fromId);
   const toM = getMemberById(toId);
   let uploadedSlipUrl = "";
+  let pendingStEntry = null;
   openSheet(
     "⚖️ โอนเคลียร์ยอด & แนบสลิป",
     `<div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between"><div><div class="text-xs font-bold t-main">${fromM.emoji} ${fromM.name} ➔ ${toM.emoji} ${toM.name}</div><div class="text-[10px] t-muted">ยอดโอนคืนสำรองจ่าย</div></div><div class="text-xl font-black t-warning">${formatBaht(amount)}</div></div>
     <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5"><div id="stQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div><div class="min-w-0 flex-1 space-y-1"><div class="text-xs font-bold t-main">📱 PromptPay QR</div><div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div><button id="stCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลข</button></div></div>
     <input id="stSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
+    <div id="stOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
     <img id="stSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" />
     <button id="stConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนคืนแล้ว</button>`
   );
   const body = document.getElementById("sheetBody");
   setTimeout(() => renderPromptPayQr(body.querySelector("#stQrCanvas"), amount), 40);
   body.querySelector("#stCopyPpBtn").addEventListener("click", copyPromptPayId);
-  body.querySelector("#stSlipInput").addEventListener("change", async (e) => {
+  body.querySelector("#stSlipInput").addEventListener("change", (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressSlipImage(file);
+    const statusEl = body.querySelector("#stOcrStatus");
     const imgEl = body.querySelector("#stSlipPreview");
-    imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
-    try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
+    statusEl.classList.remove("hidden");
+    statusEl.textContent = "⏳ กำลังอัปโหลดและสแกนยอด • เวลา • รายละเอียด...";
+    pendingStEntry = startSlipFileUpload(file, {
+      runOcr: true,
+      onUpdate: (ent) => {
+        if (ent.dataUrl) {
+          imgEl.src = ent.dataUrl;
+          imgEl.classList.remove("hidden");
+        }
+        if (ent.uploadDone) uploadedSlipUrl = ent.url;
+        statusEl.innerHTML = `<div class="${ent.uploadDone ? "t-success" : "t-accent"}">${ent.uploadDone ? "✅ อัปโหลดสลิปพร้อมบันทึก" : "⏳ กำลังอัปโหลดสลิป..."}</div>${formatSlipOcrBadgesHtml(ent)}`;
+      }
+    });
   });
   body.querySelector("#stConfirmBtn").addEventListener("click", async () => {
-    const settlements = [...cleanList(state.monthData?.settlements), { id: `st_${Date.now()}`, fromId, toId, fromLabel: fromM.name, toLabel: toM.name, note: `${fromM.name} โอนคืนให้ ${toM.name}`, amount, date: getThaiTodayStr(), slipUrl: uploadedSlipUrl, url: uploadedSlipUrl }];
-    const tasks = [updateMonthField(state.monthKey, { settlements })];
-    if (uploadedSlipUrl) {
-      const stats = { ...(state.globalData?.stats || {}) };
-      const uStat = getMemberStats(fromId);
-      uStat.totalSlips = (uStat.totalSlips || 0) + 1;
-      stats[fromId] = uStat;
-      tasks.push(updateGlobalField({ stats }));
+    const confirmBtn = body.querySelector("#stConfirmBtn");
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "⏳ กำลังบันทึก...";
+    try {
+      if (pendingStEntry) {
+        await pendingStEntry.readyPromise;
+        uploadedSlipUrl = pendingStEntry.url || uploadedSlipUrl;
+      }
+      const settlements = [
+        ...cleanList(state.monthData?.settlements),
+        {
+          id: `st_${Date.now()}`,
+          fromId,
+          toId,
+          fromLabel: fromM.name,
+          toLabel: toM.name,
+          note: pendingStEntry?.ocrDetail ? `${fromM.name} โอนคืนให้ ${toM.name} (${pendingStEntry.ocrDetail})` : `${fromM.name} โอนคืนให้ ${toM.name}`,
+          amount,
+          date: pendingStEntry?.ocrDate || getThaiTodayStr(),
+          slipTime: pendingStEntry?.ocrTime || getCurrentTimeStr(),
+          slipUrl: uploadedSlipUrl,
+          url: uploadedSlipUrl
+        }
+      ];
+      const tasks = [updateMonthField(state.monthKey, { settlements })];
+      if (uploadedSlipUrl) {
+        const stats = { ...(state.globalData?.stats || {}) };
+        const uStat = getMemberStats(fromId);
+        uStat.totalSlips = (uStat.totalSlips || 0) + 1;
+        stats[fromId] = uStat;
+        tasks.push(updateGlobalField({ stats }));
+      }
+      await Promise.all(tasks);
+      playMicroSound("success"); spawnCelebration("gold", 30); closeSheet();
+      showIsland(`บันทึกการโอนคืน ${formatBaht(amount)} แล้ว`, "⚖️");
+    } catch (err) {
+      console.error("save settlement failed:", err);
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = "✅ ยืนยันโอนคืนแล้ว";
+      showIsland("บันทึกการโอนคืนไม่สำเร็จ กรุณาลองใหม่", "⚠️");
     }
-    playMicroSound("success"); spawnCelebration("gold", 30); closeSheet();
-    showIsland(`บันทึกการโอนคืน ${formatBaht(amount)} แล้ว`, "⚖️");
-    await Promise.all(tasks);
   });
 }
 
@@ -3830,43 +4155,105 @@ function openSlipOcrSheet() {
     <img id="slipPreviewImg" alt="ตัวอย่างสลิป" class="hidden max-h-40 rounded-2xl mx-auto border" style="border-color:var(--card-border);" />
     <input id="advTitleInput" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" placeholder="รายการ เช่น ค่าน้ำแข็ง / ของใช้ในบ้าน" />
     <input id="advAmountInput" type="number" step="0.01" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" placeholder="ยอดเงิน (บาท)" />
-    <input id="advDateInput" type="text" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" value="${getThaiTodayStr()}" />
+    <div class="grid grid-cols-2 gap-2">
+      <input id="advDateInput" type="text" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" value="${getThaiTodayStr()}" placeholder="วันที่" />
+      <input id="advTimeInput" type="text" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" value="${getCurrentTimeStr()}" placeholder="เวลา HH:mm" />
+    </div>
     <button id="saveAdvanceWithSlipBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold">บันทึกยอดสำรองจ่าย ✓</button>`
   );
   const body = document.getElementById("sheetBody");
   let uploadedSlipUrl = "";
-  body.querySelector("#slipFileInput")?.addEventListener("change", async (e) => {
+  let pendingAdvEntry = null;
+  const titleInput = body.querySelector("#advTitleInput");
+  const amtInput = body.querySelector("#advAmountInput");
+  const dateInput = body.querySelector("#advDateInput");
+  const timeInput = body.querySelector("#advTimeInput");
+
+  body.querySelector("#slipFileInput")?.addEventListener("change", (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const statusEl = body.querySelector("#ocrStatusText");
     const imgEl = body.querySelector("#slipPreviewImg");
-    const amtInput = body.querySelector("#advAmountInput");
-    statusEl.textContent = "กำลังบีบอัดรูปสลิป...";
-    const compressed = await compressSlipImage(file);
-    imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
-    statusEl.textContent = "กำลังสแกนยอดเงินด้วย OCR...";
-    const ocrRes = await scanSlipAmount(compressed.dataUrl, (pct) => { statusEl.textContent = `กำลังอ่านตัวเลขสลิป... ${pct}%`; });
-    if (ocrRes.amount) { amtInput.value = ocrRes.amount; statusEl.textContent = `อ่านยอดได้: ${ocrRes.amount} บาท`; }
-    else { statusEl.textContent = "อ่านยอดอัตโนมัติไม่ชัด สามารถกรอกยอดเองได้เลย"; }
-    try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
+    statusEl.textContent = "⏳ กำลังอัปโหลดและสแกนยอด • เวลา • รายละเอียด...";
+    pendingAdvEntry = startSlipFileUpload(file, {
+      runOcr: true,
+      onUpdate: (ent) => {
+        if (ent.dataUrl) {
+          imgEl.src = ent.dataUrl;
+          imgEl.classList.remove("hidden");
+        }
+        if (ent.uploadDone) uploadedSlipUrl = ent.url;
+        if (ent.ocrDone) {
+          if (ent.ocrAmount && !Number(amtInput.value)) amtInput.value = ent.ocrAmount;
+          if (ent.ocrDate) dateInput.value = ent.ocrDate;
+          if (ent.ocrTime) timeInput.value = ent.ocrTime;
+          if (ent.ocrDetail && !titleInput.value.trim()) titleInput.value = ent.ocrDetail;
+        }
+        statusEl.innerHTML = `<div class="${ent.uploadDone ? "t-success" : "t-accent"}">${ent.uploadDone ? "✅ อัปโหลดสลิปพร้อมบันทึก" : "⏳ กำลังอัปโหลดสลิป..."}</div>${formatSlipOcrBadgesHtml(ent, { showCategory: true })}`;
+      }
+    });
   });
   body.querySelector("#saveAdvanceWithSlipBtn")?.addEventListener("click", async () => {
-    const title = body.querySelector("#advTitleInput").value.trim() || "สำรองจ่ายทั่วไป";
-    const amount = parseFloat(body.querySelector("#advAmountInput").value);
-    const dateStr = body.querySelector("#advDateInput").value.trim();
+    const title = titleInput.value.trim() || "สำรองจ่ายทั่วไป";
+    const amount = parseFloat(amtInput.value);
+    const dateStr = dateInput.value.trim() || getThaiTodayStr();
+    const timeStr = timeInput.value.trim() || getCurrentTimeStr();
     if (!Number.isFinite(amount) || amount <= 0) return showIsland("กรุณากรอกยอดเงินให้ถูกต้องครับ", "⚠️");
-    const fp = buildSlipFingerprint({ amount, dateStr, note: title });
-    const existingHashes = state.monthData?.slipHashes || [];
-    if (isDuplicateSlip(existingHashes, fp)) { playMicroSound("alert"); triggerHaptic([30, 40, 30]); return showIsland("ตรวจพบสลิปหรือรายการซ้ำในเดือนนี้!", "🚫"); }
-    const advances = [...cleanList(state.monthData?.advances), { id: `adv_${Date.now()}`, payerId: state.currentUserId, title, amount, date: dateStr, slipUrl: uploadedSlipUrl, url: uploadedSlipUrl, splitWith: MEMBERS.map((m) => m.id) }];
-    const stats = { ...(state.globalData?.stats || {}) };
-    const uStat = getMemberStats(state.currentUserId);
-    uStat.advanceCount = (uStat.advanceCount || 0) + 1;
-    if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
-    stats[state.currentUserId] = uStat;
-    playMicroSound("success"); spawnCelebration("confetti", 30); closeSheet();
-    showIsland(`บันทึกสำรองจ่าย ${formatBaht(amount)} แล้ว`, "🧾");
-    await Promise.all([updateMonthField(state.monthKey, { advances, slipHashes: [...existingHashes, fp] }), updateGlobalField({ stats })]);
+    const saveBtn = body.querySelector("#saveAdvanceWithSlipBtn");
+    saveBtn.disabled = true;
+    saveBtn.textContent = "⏳ กำลังบันทึก...";
+    try {
+      if (pendingAdvEntry) {
+        await pendingAdvEntry.readyPromise;
+        uploadedSlipUrl = pendingAdvEntry.url || uploadedSlipUrl;
+      }
+      const fp = buildSlipFingerprint({
+        amount,
+        dateStr,
+        timeStr,
+        note: title,
+        imageHash: pendingAdvEntry?.imageHash || ""
+      });
+      const existingHashes = state.monthData?.slipHashes || [];
+      if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
+        playMicroSound("alert");
+        triggerHaptic([30, 40, 30]);
+        saveBtn.disabled = false;
+        saveBtn.textContent = "บันทึกยอดสำรองจ่าย ✓";
+        return showIsland("ตรวจพบสลิปหรือรายการซ้ำในเดือนนี้!", "🚫");
+      }
+      const advances = [
+        ...cleanList(state.monthData?.advances),
+        {
+          id: `adv_${Date.now()}`,
+          payerId: state.currentUserId,
+          title,
+          amount,
+          date: dateStr,
+          slipTime: timeStr,
+          category: pendingAdvEntry?.ocrCategory || "other",
+          slipUrl: uploadedSlipUrl,
+          url: uploadedSlipUrl,
+          splitWith: MEMBERS.map((m) => m.id)
+        }
+      ];
+      const stats = { ...(state.globalData?.stats || {}) };
+      const uStat = getMemberStats(state.currentUserId);
+      uStat.advanceCount = (uStat.advanceCount || 0) + 1;
+      if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
+      stats[state.currentUserId] = uStat;
+      await Promise.all([
+        updateMonthField(state.monthKey, { advances, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }),
+        updateGlobalField({ stats })
+      ]);
+      playMicroSound("success"); spawnCelebration("confetti", 30); closeSheet();
+      showIsland(`บันทึกสำรองจ่าย ${formatBaht(amount)} แล้ว`, "🧾");
+    } catch (err) {
+      console.error("save advance failed:", err);
+      saveBtn.disabled = false;
+      saveBtn.textContent = "บันทึกยอดสำรองจ่าย ✓";
+      showIsland("บันทึกสำรองจ่ายไม่สำเร็จ กรุณาลองใหม่", "⚠️");
+    }
   });
 }
 
