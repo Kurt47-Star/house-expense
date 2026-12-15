@@ -502,6 +502,25 @@
     </div>
   </div>
 
+  <!-- 2.5) ACTION CONFIRMATION MODAL (แจ้งเตือนชัดเจนก่อนลบสลิปหรือลบรายการ) -->
+  <div id="confirmActionModal" class="fixed inset-0 bg-black/78 backdrop-blur-sm z-[95] hidden flex items-center justify-center p-4">
+    <div class="glass-card w-full max-w-sm p-5 space-y-3.5 animate-sheet border" style="background: var(--card-solid) !important; border-color: var(--danger) !important;">
+      <div class="flex items-start gap-3">
+        <div id="confirmModalIcon" class="w-10 h-10 rounded-2xl flex items-center justify-center text-xl flex-shrink-0" style="background: rgba(239, 68, 68, 0.16); color: var(--danger);">⚠️</div>
+        <div class="min-w-0 flex-1">
+          <h3 id="confirmModalTitle" class="text-base font-extrabold t-main leading-snug">ยืนยันการดำเนินการ</h3>
+          <p id="confirmModalSummary" class="text-xs t-muted mt-0.5 leading-relaxed"></p>
+        </div>
+      </div>
+      <div id="confirmModalDetails" class="apple-sub rounded-2xl p-3 space-y-1.5 text-xs hidden"></div>
+      <div id="confirmModalImpact" class="rounded-2xl p-3 text-[11px] font-semibold leading-relaxed border hidden" style="background: rgba(239, 68, 68, 0.10); border-color: rgba(239, 68, 68, 0.35); color: var(--danger);"></div>
+      <div class="grid grid-cols-2 gap-2 pt-1">
+        <button id="confirmModalCancelBtn" type="button" class="apple-sub py-2.5 rounded-xl text-xs font-bold t-main active:scale-95 transition">ยกเลิก</button>
+        <button id="confirmModalOkBtn" type="button" class="py-2.5 rounded-xl text-xs font-extrabold text-white active:scale-95 transition shadow-lg" style="background: linear-gradient(135deg, #dc2626, #ef4444);">ยืนยันลบ</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 3) SPOTLIGHT ONBOARDING TOUR -->
   <div id="tourOverlay" class="fixed inset-0 z-[79] hidden pointer-events-auto">
     <div id="tourCutout"></div>

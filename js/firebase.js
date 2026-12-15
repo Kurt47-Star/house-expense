@@ -317,7 +317,7 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     weeklyTargetPerPerson,
     weeklyFund,
     fundDeposits,
-    fundWithdrawals: toList(newNode?.fundWithdrawals),
+    fundWithdrawals: toList(newNode?.fundWithdrawals).map((w, i) => normalizeFundWithdrawalItem(w, w?.id || `fw_${i}`)),
     internetRollover: newNode?.internetRollover || {
       enabled: false,
       prevAmount: 0,
@@ -340,6 +340,38 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
   };
 }
 
+function normalizeSlipEntries(rawSlipsInput, fallbackUrl = "", fallbackMeta = {}) {
+  const rawSlips = Array.isArray(rawSlipsInput)
+    ? rawSlipsInput
+    : (rawSlipsInput && typeof rawSlipsInput === "object" ? Object.values(rawSlipsInput) : []);
+
+  const slips = [];
+  const seenUrls = new Set();
+  rawSlips.forEach((s) => {
+    const u = typeof s === "string" ? s : (s?.url || s?.slipUrl || "");
+    if (!u || seenUrls.has(u)) return;
+    seenUrls.add(u);
+    slips.push({
+      url: u,
+      date: (typeof s === "object" && s?.date) || fallbackMeta.date || "",
+      slipTime: (typeof s === "object" && s?.slipTime) || fallbackMeta.slipTime || "",
+      amount: (typeof s === "object" && Number(s?.amount)) || 0,
+      imageHash: (typeof s === "object" && s?.imageHash) || ""
+    });
+  });
+
+  if (fallbackUrl && !seenUrls.has(fallbackUrl)) {
+    slips.unshift({
+      url: fallbackUrl,
+      date: fallbackMeta.date || "",
+      slipTime: fallbackMeta.slipTime || "",
+      amount: Number(fallbackMeta.amount) || 0,
+      imageHash: fallbackMeta.imageHash || ""
+    });
+  }
+  return slips;
+}
+
 function normalizeFundDepositItem(dep = {}, fallbackId = "") {
   if (!dep || typeof dep !== "object") {
     return { id: fallbackId || "_empty", amount: 0, _empty: true };
@@ -353,33 +385,12 @@ function normalizeFundDepositItem(dep = {}, fallbackId = "") {
     ? directWk
     : (noteMatch ? Number(noteMatch[1]) : null);
 
-  const rawSlips = Array.isArray(dep.slips)
-    ? dep.slips
-    : (dep.slips && typeof dep.slips === "object" ? Object.values(dep.slips) : []);
-
-  const slips = [];
-  const seenUrls = new Set();
-  rawSlips.forEach((s) => {
-    const u = typeof s === "string" ? s : (s?.url || s?.slipUrl || "");
-    if (!u || seenUrls.has(u)) return;
-    seenUrls.add(u);
-    slips.push({
-      url: u,
-      date: (typeof s === "object" && s?.date) || dep.date || "",
-      slipTime: (typeof s === "object" && s?.slipTime) || dep.slipTime || "",
-      amount: (typeof s === "object" && Number(s?.amount)) || 0
-    });
+  const slips = normalizeSlipEntries(dep.slips, dep.slipUrl || dep.url || "", {
+    date: dep.date || "",
+    slipTime: dep.slipTime || "",
+    amount: Number(dep.amount) || 0,
+    imageHash: dep.imageHash || ""
   });
-
-  const singleUrl = dep.slipUrl || dep.url || "";
-  if (singleUrl && !seenUrls.has(singleUrl)) {
-    slips.unshift({
-      url: singleUrl,
-      date: dep.date || "",
-      slipTime: dep.slipTime || "",
-      amount: Number(dep.amount) || 0
-    });
-  }
 
   const primaryUrl = slips[0]?.url || "";
   const validMemberId = MEMBERS.some((m) => m.id === dep.memberId)
@@ -395,6 +406,45 @@ function normalizeFundDepositItem(dep = {}, fallbackId = "") {
     note: dep.note || (weekNum ? `สมทบกองกลาง สัปดาห์ ${weekNum}` : "โอนเข้ากองกลาง"),
     purpose: dep.purpose || "general",
     weekNum,
+    slips,
+    slipUrl: primaryUrl,
+    url: primaryUrl
+  };
+}
+
+function normalizeFundWithdrawalItem(w = {}, fallbackId = "") {
+  if (!w || typeof w !== "object") {
+    return { id: fallbackId || "_empty", amount: 0, _empty: true };
+  }
+  if (w._empty) {
+    return { id: w.id || "_empty", amount: 0, _empty: true };
+  }
+
+  const slips = normalizeSlipEntries(w.slips, w.slipUrl || w.url || "", {
+    date: w.date || "",
+    slipTime: w.slipTime || "",
+    amount: Number(w.slipTotal ?? w.amount) || 0,
+    imageHash: w.imageHash || ""
+  });
+  const primaryUrl = slips[0]?.url || "";
+  const validMemberId = MEMBERS.some((m) => m.id === w.memberId)
+    ? w.memberId
+    : findMemberIdByName(w.memberName || w.summaryText || "");
+
+  const items = Array.isArray(w.items)
+    ? w.items.filter(Boolean)
+    : (w.items && typeof w.items === "object" ? Object.values(w.items).filter(Boolean) : []);
+
+  return {
+    id: w.id || fallbackId || `fw_${Date.now()}`,
+    memberId: validMemberId,
+    date: w.date || "",
+    slipTotal: Number(w.slipTotal ?? w.amount) || 0,
+    personalAmount: Number(w.personalAmount) || 0,
+    personalNote: w.personalNote || "",
+    amount: Number(w.amount) || 0,
+    items,
+    summaryText: w.summaryText || items.map((x) => x.name).filter(Boolean).join(", ") || "เบิกกองกลาง",
     slips,
     slipUrl: primaryUrl,
     url: primaryUrl
@@ -545,6 +595,171 @@ export async function addSlipsToFundDeposit(monthKey, { memberId, weekNum, depos
     slipHashes: mergedHashes
   });
   return { fundDeposits: nextDeposits };
+}
+
+export async function removeSlipFromFundDeposit(monthKey, { depositId = "", slipUrl = "" }) {
+  const { deposits, slipHashes } = await readFreshFundDeposits(monthKey);
+  const removedHashes = new Set();
+  let removed = false;
+  let removedWholeEmptyRecord = false;
+
+  const nextDeposits = [];
+  deposits.forEach((d) => {
+    const isTarget = depositId ? d.id === depositId : (d.slips || []).some((s) => s.url === slipUrl);
+    if (!isTarget) {
+      nextDeposits.push(d);
+      return;
+    }
+    const remainingSlips = [];
+    (d.slips || []).forEach((s) => {
+      if (!removed && s.url === slipUrl) {
+        removed = true;
+        if (s.imageHash) removedHashes.add(`fp_${s.imageHash}`);
+      } else {
+        remainingSlips.push(s);
+      }
+    });
+    if (remainingSlips.length === 0 && Number(d.amount) <= 0) {
+      removedWholeEmptyRecord = true;
+      return;
+    }
+    const primaryUrl = remainingSlips[0]?.url || "";
+    nextDeposits.push(
+      normalizeFundDepositItem(
+        { ...d, slips: remainingSlips, slipUrl: primaryUrl, url: primaryUrl },
+        d.id
+      )
+    );
+  });
+
+  const placeholder = [{ id: "_empty", amount: 0, _empty: true }];
+  const nextHashes = slipHashes.filter((h) => !removedHashes.has(h));
+  await update(ref(db, `house_months/${monthKey}`), {
+    fundDeposits: nextDeposits.length > 0 ? nextDeposits : placeholder,
+    slipHashes: nextHashes
+  });
+  return { fundDeposits: nextDeposits, removed, removedWholeEmptyRecord };
+}
+
+export async function deleteFundDeposit(monthKey, depositId) {
+  const { deposits, slipHashes } = await readFreshFundDeposits(monthKey);
+  const removedHashes = new Set();
+  const nextDeposits = deposits.filter((d) => {
+    if (d.id !== depositId) return true;
+    (d.slips || []).forEach((s) => {
+      if (s?.imageHash) removedHashes.add(`fp_${s.imageHash}`);
+    });
+    return false;
+  });
+  const placeholder = [{ id: "_empty", amount: 0, _empty: true }];
+  const nextHashes = slipHashes.filter((h) => !removedHashes.has(h));
+  await update(ref(db, `house_months/${monthKey}`), {
+    fundDeposits: nextDeposits.length > 0 ? nextDeposits : placeholder,
+    slipHashes: nextHashes
+  });
+  return { fundDeposits: nextDeposits };
+}
+
+async function readFreshFundWithdrawals(monthKey) {
+  const snap = await get(ref(db, `house_months/${monthKey}`));
+  const newNode = snap.exists() ? snap.val() : {};
+  const rawList = Array.isArray(newNode?.fundWithdrawals)
+    ? newNode.fundWithdrawals
+    : (newNode?.fundWithdrawals && typeof newNode.fundWithdrawals === "object" ? Object.values(newNode.fundWithdrawals) : []);
+  const withdrawals = rawList
+    .map((w, i) => normalizeFundWithdrawalItem(w, w?.id || `fw_${i}`))
+    .filter((w) => !w._empty && (w.amount > 0 || (w.slips && w.slips.length > 0)));
+  const slipHashes = Array.isArray(newNode?.slipHashes)
+    ? newNode.slipHashes
+    : (newNode?.slipHashes && typeof newNode.slipHashes === "object" ? Object.values(newNode.slipHashes) : []);
+  return { withdrawals, slipHashes };
+}
+
+export async function appendFundWithdrawal(monthKey, rawWithdrawal, newSlipHashes = []) {
+  const { withdrawals, slipHashes } = await readFreshFundWithdrawals(monthKey);
+  const normalized = normalizeFundWithdrawalItem(rawWithdrawal, rawWithdrawal?.id || `fw_${Date.now()}`);
+  const nextWithdrawals = [...withdrawals.filter((w) => w.id !== normalized.id), normalized];
+  const mergedHashes = Array.from(new Set([...slipHashes, ...(newSlipHashes || []).filter(Boolean)]));
+  await update(ref(db, `house_months/${monthKey}`), {
+    fundWithdrawals: nextWithdrawals,
+    slipHashes: mergedHashes
+  });
+  return { fundWithdrawals: nextWithdrawals, withdrawal: normalized };
+}
+
+export async function addSlipsToFundWithdrawal(monthKey, { withdrawalId, extraSlips = [], date = "", newSlipHashes = [] }) {
+  const { withdrawals, slipHashes } = await readFreshFundWithdrawals(monthKey);
+  const cleanExtraSlips = (Array.isArray(extraSlips) ? extraSlips : [])
+    .map((s) => (typeof s === "string" ? { url: s, date, slipTime: "", amount: 0, imageHash: "" } : s))
+    .filter((s) => s && s.url);
+
+  const nextWithdrawals = withdrawals.map((w) => {
+    if (w.id !== withdrawalId) return w;
+    const slips = [...(w.slips || [])];
+    const seen = new Set(slips.map((s) => s.url));
+    cleanExtraSlips.forEach((s) => {
+      if (!seen.has(s.url)) {
+        slips.push(s);
+        seen.add(s.url);
+      }
+    });
+    const primaryUrl = slips[0]?.url || "";
+    return normalizeFundWithdrawalItem({ ...w, slips, slipUrl: primaryUrl, url: primaryUrl }, w.id);
+  });
+
+  const mergedHashes = Array.from(new Set([...slipHashes, ...(newSlipHashes || []).filter(Boolean)]));
+  await update(ref(db, `house_months/${monthKey}`), {
+    fundWithdrawals: nextWithdrawals,
+    slipHashes: mergedHashes
+  });
+  return { fundWithdrawals: nextWithdrawals };
+}
+
+export async function removeSlipFromFundWithdrawal(monthKey, { withdrawalId, slipUrl }) {
+  const { withdrawals, slipHashes } = await readFreshFundWithdrawals(monthKey);
+  const removedHashes = new Set();
+  let removed = false;
+
+  const nextWithdrawals = withdrawals.map((w) => {
+    if (w.id !== withdrawalId) return w;
+    const remainingSlips = [];
+    (w.slips || []).forEach((s) => {
+      if (!removed && s.url === slipUrl) {
+        removed = true;
+        if (s.imageHash) removedHashes.add(`fp_${s.imageHash}`);
+      } else {
+        remainingSlips.push(s);
+      }
+    });
+    const primaryUrl = remainingSlips[0]?.url || "";
+    return normalizeFundWithdrawalItem({ ...w, slips: remainingSlips, slipUrl: primaryUrl, url: primaryUrl }, w.id);
+  });
+
+  const nextHashes = slipHashes.filter((h) => !removedHashes.has(h));
+  await update(ref(db, `house_months/${monthKey}`), {
+    fundWithdrawals: nextWithdrawals,
+    slipHashes: nextHashes
+  });
+  return { fundWithdrawals: nextWithdrawals, removed };
+}
+
+export async function deleteFundWithdrawal(monthKey, withdrawalId) {
+  const { withdrawals, slipHashes } = await readFreshFundWithdrawals(monthKey);
+  const removedHashes = new Set();
+  const nextWithdrawals = withdrawals.filter((w) => {
+    if (w.id !== withdrawalId) return true;
+    (w.slips || []).forEach((s) => {
+      if (s?.imageHash) removedHashes.add(`fp_${s.imageHash}`);
+    });
+    return false;
+  });
+  const placeholder = [{ id: "_empty", amount: 0, _empty: true }];
+  const nextHashes = slipHashes.filter((h) => !removedHashes.has(h));
+  await update(ref(db, `house_months/${monthKey}`), {
+    fundWithdrawals: nextWithdrawals.length > 0 ? nextWithdrawals : placeholder,
+    slipHashes: nextHashes
+  });
+  return { fundWithdrawals: nextWithdrawals };
 }
 
 export async function saveElectricConfig(monthKey, rawConfig) {
