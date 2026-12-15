@@ -1741,11 +1741,10 @@ function renderFundTab() {
               </div>
             </div>
             <div class="flex items-center gap-1.5 flex-shrink-0">
+              <button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-2 rounded-xl text-[11px] font-bold t-accent active:scale-95 transition" title="ดู / จัดการสลิป">${weekSlipCount > 1 ? `🖼️ ${weekSlipCount}` : "🖼️"}</button>
               ${st.isPaid
-                ? `${hasAnySlip ? `<button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-2 rounded-xl text-[11px] font-bold t-accent active:scale-95 transition" title="ดู / จัดการสลิป">${weekSlipCount > 1 ? `🖼️ ${weekSlipCount}` : "🖼️"}</button>` : ""}
-                   <button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-success active:scale-95 transition">+ สลิป</button>`
-                : `<button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-2 rounded-xl text-[11px] font-bold t-accent active:scale-95 transition" title="ดู / แนบสลิปเพิ่ม">${slipBtnLabel}</button>
-                   <button type="button" data-pay-wf="${m.id}" data-pay-amt="${st.remainingForWeek}" class="btn-accent px-3 py-2 rounded-xl text-xs font-bold">โอน ${formatBaht(st.remainingForWeek)}</button>`}
+                ? `<button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-success active:scale-95 transition">+ สลิป</button>`
+                : `<button type="button" data-pay-wf="${m.id}" data-pay-amt="${st.remainingForWeek}" class="btn-accent px-3 py-2 rounded-xl text-xs font-bold">โอน ${formatBaht(st.remainingForWeek)}</button>`}
             </div>
           </div>`;
       }).join("")}
