@@ -1726,7 +1726,7 @@ function renderFundTab() {
         const safeFrame = isCosmeticUnlocked(fObj.reqAch, m.id) ? fObj.id : "none";
         const weekSlipCount = st.weekSlips.length;
         const hasAnySlip = weekSlipCount > 0 || st.allSlips.length > 0;
-        const slipBtnLabel = weekSlipCount > 1 ? `🖼️ ${weekSlipCount}` : weekSlipCount === 1 ? "🖼️" : "🖼️";
+        const slipBtnLabel = weekSlipCount > 1 ? `🖼️ ${weekSlipCount}` : hasAnySlip ? "🖼️" : "+ สลิป";
         return `
           <div class="glass-card p-3 flex items-center justify-between gap-2 ${isMe ? "my-card-highlight" : ""}">
             <div class="flex items-center gap-2.5 min-w-0">
@@ -1741,10 +1741,11 @@ function renderFundTab() {
               </div>
             </div>
             <div class="flex items-center gap-1.5 flex-shrink-0">
-              ${hasAnySlip ? `<button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-2 rounded-xl text-[11px] font-bold t-accent active:scale-95 transition" title="ดู / แนบสลิปเพิ่ม">${slipBtnLabel}</button>` : ""}
               ${st.isPaid
-                ? `<button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-success active:scale-95 transition">+ สลิป</button>`
-                : `<button type="button" data-pay-wf="${m.id}" data-pay-amt="${st.remainingForWeek}" class="btn-accent px-3 py-2 rounded-xl text-xs font-bold">โอน ${formatBaht(st.remainingForWeek)}</button>`}
+                ? `${hasAnySlip ? `<button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-2 rounded-xl text-[11px] font-bold t-accent active:scale-95 transition" title="ดู / จัดการสลิป">${weekSlipCount > 1 ? `🖼️ ${weekSlipCount}` : "🖼️"}</button>` : ""}
+                   <button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-success active:scale-95 transition">+ สลิป</button>`
+                : `<button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-2 rounded-xl text-[11px] font-bold t-accent active:scale-95 transition" title="ดู / แนบสลิปเพิ่ม">${slipBtnLabel}</button>
+                   <button type="button" data-pay-wf="${m.id}" data-pay-amt="${st.remainingForWeek}" class="btn-accent px-3 py-2 rounded-xl text-xs font-bold">โอน ${formatBaht(st.remainingForWeek)}</button>`}
             </div>
           </div>`;
       }).join("")}
@@ -1809,6 +1810,8 @@ function renderFundTab() {
     historyItems.push({
       id: d.id,
       type: "deposit",
+      memberId: d.memberId,
+      weekNum: getDepositWeekNum(d),
       icon: "📥",
       title: `${m.name} • ${d.note || "โอนเข้ากองกลาง"}`,
       sub: `${m.emoji} ${dtLabel}${slipCountText}`,
@@ -1865,7 +1868,7 @@ function renderFundTab() {
     ? `<div class="text-xs t-muted text-center py-3">ยังไม่มีรายการเดือนนี้</div>`
     : reversedHistory.map((h, idx) => {
         const slipCount = Array.isArray(h.slips) ? h.slips.length : (h.slipUrl ? 1 : 0);
-        const showManageSlips = h.type === "withdrawal" || slipCount > 0;
+        const showManageSlips = h.type === "withdrawal" || h.type === "deposit" || slipCount > 0;
         const slipBtnText = slipCount > 1 ? `🖼️ ${slipCount}` : slipCount === 1 ? "🖼️" : "+ สลิป";
         return `
           <div class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-2">
@@ -1887,6 +1890,10 @@ function renderFundTab() {
       if (!h) return;
       if (h.type === "withdrawal") {
         openWithdrawalSlipsSheet(h.id);
+        return;
+      }
+      if (h.type === "deposit" && (!Array.isArray(h.slips) || h.slips.length === 0)) {
+        openMemberFundSlipsSheet(h.memberId, h.weekNum || state.activeFundWeek);
         return;
       }
       const viewerOptions = {
