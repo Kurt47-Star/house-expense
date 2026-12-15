@@ -695,6 +695,24 @@ export async function appendFundWithdrawal(monthKey, rawWithdrawal, newSlipHashe
   return { fundWithdrawals: nextWithdrawals, withdrawal: normalized };
 }
 
+export async function appendFundWithdrawals(monthKey, rawWithdrawals = [], newSlipHashes = []) {
+  const list = Array.isArray(rawWithdrawals) ? rawWithdrawals.filter(Boolean) : [];
+  if (list.length === 0) return { fundWithdrawals: [], added: [] };
+  const { withdrawals, slipHashes } = await readFreshFundWithdrawals(monthKey);
+  const baseTs = Date.now();
+  const normalizedList = list.map((raw, idx) =>
+    normalizeFundWithdrawalItem(raw, raw?.id || `fw_${baseTs}_${idx}`)
+  );
+  const addedIds = new Set(normalizedList.map((x) => x.id));
+  const nextWithdrawals = [...withdrawals.filter((w) => !addedIds.has(w.id)), ...normalizedList];
+  const mergedHashes = Array.from(new Set([...slipHashes, ...(newSlipHashes || []).filter(Boolean)]));
+  await update(ref(db, `house_months/${monthKey}`), {
+    fundWithdrawals: nextWithdrawals,
+    slipHashes: mergedHashes
+  });
+  return { fundWithdrawals: nextWithdrawals, added: normalizedList };
+}
+
 export async function addSlipsToFundWithdrawal(monthKey, { withdrawalId, extraSlips = [], date = "", newSlipHashes = [] }) {
   const { withdrawals, slipHashes } = await readFreshFundWithdrawals(monthKey);
   const cleanExtraSlips = (Array.isArray(extraSlips) ? extraSlips : [])

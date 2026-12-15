@@ -10,6 +10,7 @@ import {
   removeSlipFromFundDeposit,
   deleteFundDeposit,
   appendFundWithdrawal,
+  appendFundWithdrawals,
   addSlipsToFundWithdrawal,
   removeSlipFromFundWithdrawal,
   deleteFundWithdrawal,
@@ -1804,12 +1805,13 @@ function renderFundTab() {
     const m = getMemberById(d.memberId);
     const depSlips = getDepositSlips(d);
     const slipCountText = depSlips.length > 1 ? ` • ${depSlips.length} สลิป` : "";
+    const dtLabel = [d.date, d.slipTime || depSlips[0]?.slipTime].filter(Boolean).join(" ") || "-";
     historyItems.push({
       id: d.id,
       type: "deposit",
       icon: "📥",
       title: `${m.name} • ${d.note || "โอนเข้ากองกลาง"}`,
-      sub: `${m.emoji} ${d.date || "-"}${slipCountText}`,
+      sub: `${m.emoji} ${dtLabel}${slipCountText}`,
       amountText: Number(d.amount) > 0 ? `+${formatBaht(d.amount)}` : `${depSlips.length} สลิป`,
       amountCls: "t-success",
       slipUrl: depSlips[0]?.url || "",
@@ -1822,12 +1824,13 @@ function renderFundTab() {
     const itemsDesc = Array.isArray(w.items) && w.items.length > 0 ? w.items.map((it) => `${it.name} (${formatBaht(it.amount)})`).join(", ") : (w.summaryText || "เบิกกองกลาง");
     const personalNote = Number(w.personalAmount) > 0 ? ` • หักส่วนตัว ${formatBaht(w.personalAmount)}` : "";
     const slipCountText = wSlips.length > 1 ? ` • ${wSlips.length} สลิป` : "";
+    const dtLabel = [w.date, w.slipTime || wSlips[0]?.slipTime].filter(Boolean).join(" ") || "-";
     historyItems.push({
       id: w.id,
       type: "withdrawal",
       icon: "💸",
       title: `เบิกกองกลาง • ${itemsDesc}`,
-      sub: `${m.emoji} ${m.name} • ${w.date || "-"}${personalNote}${slipCountText}`,
+      sub: `${m.emoji} ${m.name} • ${dtLabel}${personalNote}${slipCountText}`,
       amountText: `-${formatBaht(w.amount)}`,
       amountCls: "t-danger",
       slipUrl: wSlips[0]?.url || "",
@@ -2688,10 +2691,17 @@ function openFundWithdrawSheet() {
   playMicroSound("tap");
   const attachedSlips = [];
   let isSaving = false;
+  let batchMode = "separate"; // When >1 slip: "separate" (1 slip = 1 tx) | "combined" (all slips = 1 tx)
+  let userPickedMode = false;
   let userEditedItems = false;
+  let userEditedSlipTotal = false;
   let userEditedDate = false;
   let userEditedTime = false;
   let draftItems = [{ name: "", category: "supplies", amount: "" }];
+
+  const defaultToday = getThaiTodayStr();
+  const defaultNow = getCurrentTimeStr();
+
   openSheet(
     "💸 เบิกเงินจากกองกลาง",
     `<div class="space-y-3">
@@ -2705,29 +2715,51 @@ function openFundWithdrawSheet() {
         <input id="fwSlipInput" type="file" accept="image/*" multiple class="hidden" />
         <button id="fwPickSlipBtn" type="button" class="w-full apple-sub py-2.5 px-3 rounded-xl text-xs font-bold t-accent border border-dashed active:scale-95 transition" style="border-color: var(--accent);">+ เลือกรูปสลิป / ใบเสร็จ (เลือกได้หลายใบ)</button>
         <div id="fwOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
+
+        <!-- Mode switcher shown automatically when 2+ slips are attached -->
+        <div id="fwModeToggleBox" class="hidden apple-sub rounded-2xl p-2 space-y-1.5 border" style="border-color: var(--card-border);">
+          <div class="text-[10px] font-bold t-muted px-1">เลือกรูปแบบการบันทึกหลายสลิป:</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="fwModeSeparateBtn" type="button" class="py-2 px-2 rounded-xl text-[11px] font-bold transition">🧾 แยกทีละสลิป</button>
+            <button id="fwModeCombinedBtn" type="button" class="py-2 px-2 rounded-xl text-[11px] font-bold transition">📦 รวมเป็น 1 รายการ</button>
+          </div>
+        </div>
+
         <div id="fwSlipGroupSummary" class="hidden apple-sub rounded-2xl p-3 space-y-2 border" style="border-color: var(--accent);"></div>
         <div id="fwSlipPreviewList" class="space-y-2"></div>
       </div>
 
-      <div class="grid grid-cols-3 gap-2">
-        <div><label class="text-[11px] font-bold t-muted">ยอดรวมสลิป (฿)</label><input id="fwSlipTotal" type="number" step="0.01" placeholder="451.25" class="w-full apple-sub rounded-xl px-2.5 py-2 text-sm font-bold t-main outline-none mt-1" /></div>
-        <div><label class="text-[11px] font-bold t-muted">วันที่ทำรายการ</label><input id="fwDateInput" type="text" value="${getThaiTodayStr()}" class="w-full apple-sub rounded-xl px-2.5 py-2 text-xs font-semibold t-main outline-none mt-1" /></div>
-        <div><label class="text-[11px] font-bold t-muted">เวลาที่เกิดรายการ</label><input id="fwTimeInput" type="text" value="${getCurrentTimeStr()}" placeholder="HH:mm" class="w-full apple-sub rounded-xl px-2.5 py-2 text-xs font-semibold t-main outline-none mt-1" /></div>
+      <!-- Single-transaction fields (shown for 0-1 slip or "combined" mode) -->
+      <div id="fwSingleTxSection" class="space-y-3">
+        <div class="grid grid-cols-3 gap-2">
+          <div><label class="text-[11px] font-bold t-muted">ยอดรวมสลิป (฿)</label><input id="fwSlipTotal" type="number" step="0.01" placeholder="451.25" class="w-full apple-sub rounded-xl px-2.5 py-2 text-sm font-bold t-main outline-none mt-1" /></div>
+          <div><label class="text-[11px] font-bold t-muted">วันที่ทำรายการ</label><input id="fwDateInput" type="text" value="${defaultToday}" class="w-full apple-sub rounded-xl px-2.5 py-2 text-xs font-semibold t-main outline-none mt-1" /></div>
+          <div><label class="text-[11px] font-bold t-muted">เวลาที่เกิดรายการ</label><input id="fwTimeInput" type="text" value="${defaultNow}" placeholder="HH:mm" class="w-full apple-sub rounded-xl px-2.5 py-2 text-xs font-semibold t-main outline-none mt-1" /></div>
+        </div>
+
+        <div class="apple-sub rounded-2xl p-3 space-y-2"><label class="flex items-center gap-2 cursor-pointer"><input id="fwHasPersonal" type="checkbox" class="w-4 h-4 accent-sky-400" /><span class="text-xs font-bold t-warning">✂️ แยกเงินส่วนตัวออกจากบิลนี้ (ซื้อของตัวเองรวมในสลิป)</span></label><div id="fwPersonalFields" class="hidden grid grid-cols-2 gap-2 pt-1"><input id="fwPersonalAmt" type="number" step="0.01" placeholder="ยอดส่วนตัว (เช่น 75)" class="apple-sub rounded-xl px-2.5 py-2 text-xs font-bold t-warning outline-none" /><input id="fwPersonalNote" type="text" placeholder="รายละเอียดของส่วนตัว" class="apple-sub rounded-xl px-2.5 py-2 text-xs t-main outline-none" /></div></div>
+        <div class="space-y-2"><div class="flex items-center justify-between"><span class="text-xs font-bold t-main">🛒 รายการสินค้าที่ซื้อเข้าบ้าน</span><button id="fwAddItemBtn" type="button" class="px-2.5 py-1 rounded-xl text-[11px] font-bold" style="background: var(--accent-soft); color: var(--accent);">+ เพิ่มสินค้า</button></div><div id="fwItemsContainer" class="space-y-2"></div></div>
       </div>
 
-      <div class="apple-sub rounded-2xl p-3 space-y-2"><label class="flex items-center gap-2 cursor-pointer"><input id="fwHasPersonal" type="checkbox" class="w-4 h-4 accent-sky-400" /><span class="text-xs font-bold t-warning">✂️ แยกเงินส่วนตัวออกจากบิลนี้ (ซื้อของตัวเองรวมในสลิป)</span></label><div id="fwPersonalFields" class="hidden grid grid-cols-2 gap-2 pt-1"><input id="fwPersonalAmt" type="number" step="0.01" placeholder="ยอดส่วนตัว (เช่น 75)" class="apple-sub rounded-xl px-2.5 py-2 text-xs font-bold t-warning outline-none" /><input id="fwPersonalNote" type="text" placeholder="รายละเอียดของส่วนตัว" class="apple-sub rounded-xl px-2.5 py-2 text-xs t-main outline-none" /></div></div>
-      <div class="space-y-2"><div class="flex items-center justify-between"><span class="text-xs font-bold t-main">🛒 รายการสินค้าที่ซื้อเข้าบ้าน</span><button id="fwAddItemBtn" type="button" class="px-2.5 py-1 rounded-xl text-[11px] font-bold" style="background: var(--accent-soft); color: var(--accent);">+ เพิ่มสินค้า</button></div><div id="fwItemsContainer" class="space-y-2"></div></div>
-      <div class="apple-sub rounded-2xl p-3.5 space-y-1"><div class="flex justify-between text-xs"><span class="t-muted">ยอดรวมสินค้าที่ระบุ:</span><strong id="fwItemsSumText" class="t-main">0 ฿</strong></div><div class="flex justify-between text-sm font-black pt-1 border-t" style="border-color: var(--card-border);"><span class="t-accent">ยอดเบิกกองกลางจริง:</span><span id="fwNetAmountText" class="t-accent">0 ฿</span></div></div>
+      <div class="apple-sub rounded-2xl p-3.5 space-y-1">
+        <div class="flex justify-between text-xs"><span id="fwItemsSumLabel" class="t-muted">ยอดรวมสินค้าที่ระบุ:</span><strong id="fwItemsSumText" class="t-main">0 ฿</strong></div>
+        <div class="flex justify-between text-sm font-black pt-1 border-t" style="border-color: var(--card-border);"><span id="fwNetLabel" class="t-accent">ยอดเบิกกองกลางจริง:</span><span id="fwNetAmountText" class="t-accent">0 ฿</span></div>
+      </div>
       <button id="fwSaveBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันเบิกเงินจากกองกลาง</button>
     </div>`
   );
+
   const body = document.getElementById("sheetBody");
   const slipInput = body.querySelector("#fwSlipInput");
   const pickSlipBtn = body.querySelector("#fwPickSlipBtn");
   const slipCountBadge = body.querySelector("#fwSlipCountBadge");
   const ocrStatusEl = body.querySelector("#fwOcrStatus");
+  const modeToggleBox = body.querySelector("#fwModeToggleBox");
+  const modeSeparateBtn = body.querySelector("#fwModeSeparateBtn");
+  const modeCombinedBtn = body.querySelector("#fwModeCombinedBtn");
   const groupSummaryEl = body.querySelector("#fwSlipGroupSummary");
   const previewListEl = body.querySelector("#fwSlipPreviewList");
+  const singleTxSection = body.querySelector("#fwSingleTxSection");
   const slipTotalEl = body.querySelector("#fwSlipTotal");
   const dateInputEl = body.querySelector("#fwDateInput");
   const timeInputEl = body.querySelector("#fwTimeInput");
@@ -2735,19 +2767,84 @@ function openFundWithdrawSheet() {
   const personalFieldsEl = body.querySelector("#fwPersonalFields");
   const personalAmtEl = body.querySelector("#fwPersonalAmt");
   const itemsContainer = body.querySelector("#fwItemsContainer");
+  const itemsSumLabel = body.querySelector("#fwItemsSumLabel");
+  const itemsSumText = body.querySelector("#fwItemsSumText");
+  const netLabel = body.querySelector("#fwNetLabel");
+  const netAmountText = body.querySelector("#fwNetAmountText");
   const saveBtn = body.querySelector("#fwSaveBtn");
 
+  const isSeparateMode = () => attachedSlips.length > 1 && batchMode === "separate";
+
+  const getSlipEffectiveAmount = (s) => {
+    const val = parseFloat(s.amount);
+    if (Number.isFinite(val) && val > 0) return Math.round(val * 100) / 100;
+    const ocr = Number(s.ocrAmount) || 0;
+    return ocr > 0 ? Math.round(ocr * 100) / 100 : 0;
+  };
+
+  const getAttachedSlipsTotal = () =>
+    Math.round(attachedSlips.reduce((sum, s) => sum + getSlipEffectiveAmount(s), 0) * 100) / 100;
+
+  const syncCombinedHeaderFromSlips = () => {
+    if (attachedSlips.length === 0) return;
+    const total = getAttachedSlipsTotal();
+    if (!userEditedSlipTotal && total > 0) {
+      slipTotalEl.value = total;
+    }
+    const dates = attachedSlips.map((s) => s.date || s.ocrDate).filter(Boolean);
+    if (!userEditedDate && dates.length > 0) {
+      dateInputEl.value = dates[0];
+    }
+    const times = Array.from(new Set(attachedSlips.map((s) => s.time || s.ocrTime).filter(Boolean))).sort();
+    if (!userEditedTime && times.length > 0) {
+      timeInputEl.value = times.length > 1 ? `${times[0]}–${times[times.length - 1]}` : times[0];
+    }
+  };
+
   const calcNet = () => {
+    if (isSeparateMode()) {
+      const batchTotal = getAttachedSlipsTotal();
+      itemsSumLabel.textContent = "จำนวนรายการที่จะบันทึก:";
+      itemsSumText.textContent = `${attachedSlips.length} รายการ (แยกตามวัน-เวลาสลิป)`;
+      netLabel.textContent = "ยอดเบิกกองกลางรวมทั้งหมด:";
+      netAmountText.textContent = formatBaht(batchTotal);
+      if (!isSaving) {
+        saveBtn.textContent = batchTotal > 0
+          ? `✅ ยืนยันเบิกเงิน ${attachedSlips.length} รายการ (รวม ${formatBaht(batchTotal)})`
+          : `✅ ยืนยันเบิกเงิน ${attachedSlips.length} รายการ`;
+      }
+      return { itemsSum: batchTotal, slipTotal: batchTotal, personalAmt: 0, netAmount: batchTotal };
+    }
+
     const itemsSum = Math.round(draftItems.reduce((s, it) => s + (parseFloat(it.amount) || 0), 0) * 100) / 100;
     const slipTotal = parseFloat(slipTotalEl.value) || 0;
     const personalAmt = hasPersonalEl.checked ? (parseFloat(personalAmtEl.value) || 0) : 0;
     const netFromSlip = slipTotal > 0 ? Math.max(0, Math.round((slipTotal - personalAmt) * 100) / 100) : itemsSum;
-    body.querySelector("#fwItemsSumText").textContent = formatBaht(itemsSum);
-    body.querySelector("#fwNetAmountText").textContent = formatBaht(netFromSlip);
+    itemsSumLabel.textContent = "ยอดรวมสินค้าที่ระบุ:";
+    itemsSumText.textContent = formatBaht(itemsSum);
+    netLabel.textContent = "ยอดเบิกกองกลางจริง:";
+    netAmountText.textContent = formatBaht(netFromSlip);
+    if (!isSaving) {
+      saveBtn.textContent = "✅ ยืนยันเบิกเงินจากกองกลาง";
+    }
     return { itemsSum, slipTotal: slipTotal || itemsSum, personalAmt, netAmount: netFromSlip };
   };
 
+  const updateModeUI = () => {
+    const hasMulti = attachedSlips.length > 1;
+    modeToggleBox.classList.toggle("hidden", !hasMulti);
+    singleTxSection.classList.toggle("hidden", isSeparateMode());
+
+    if (hasMulti) {
+      modeSeparateBtn.textContent = `🧾 แยกทีละสลิป (${attachedSlips.length} รายการ)`;
+      modeSeparateBtn.className = `py-2 px-2 rounded-xl text-[11px] font-bold transition ${batchMode === "separate" ? "btn-accent" : "apple-sub t-muted"}`;
+      modeCombinedBtn.className = `py-2 px-2 rounded-xl text-[11px] font-bold transition ${batchMode === "combined" ? "btn-accent" : "apple-sub t-muted"}`;
+    }
+    calcNet();
+  };
+
   const applyGroupedSlipsToItems = (force = false) => {
+    if (isSeparateMode()) return;
     if (!force && userEditedItems) return;
     if (attachedSlips.length === 0) return;
     const groups = groupSlipsByCategory(attachedSlips);
@@ -2765,11 +2862,12 @@ function openFundWithdrawSheet() {
   const renderGroupSummary = () => {
     if (attachedSlips.length > 0) {
       const groups = groupSlipsByCategory(attachedSlips);
+      const totalAll = getAttachedSlipsTotal();
       groupSummaryEl.classList.remove("hidden");
       groupSummaryEl.innerHTML = `
         <div class="flex items-center justify-between gap-2">
-          <span class="text-[11px] font-extrabold t-accent">🏷️ จัดกลุ่มสลิปอัตโนมัติ (${groups.length} กลุ่ม)</span>
-          <button id="fwApplyGroupsBtn" type="button" class="px-2 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">✨ ใส่ลงรายการสินค้า</button>
+          <span class="text-[11px] font-extrabold t-accent">🏷️ จัดกลุ่มสลิปอัตโนมัติ (${groups.length} กลุ่ม${totalAll > 0 ? ` • รวม ${formatBaht(totalAll)}` : ""})</span>
+          ${!isSeparateMode() ? `<button id="fwApplyGroupsBtn" type="button" class="px-2 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">✨ ใส่ลงรายการสินค้า</button>` : ""}
         </div>
         <div class="flex flex-wrap gap-1.5">
           ${groups.map((g) => `
@@ -2791,18 +2889,20 @@ function openFundWithdrawSheet() {
   };
 
   const renderSlipPreviews = () => {
+    updateModeUI();
     slipCountBadge.textContent = `${attachedSlips.length} สลิป`;
     pickSlipBtn.textContent = attachedSlips.length > 0
       ? `+ เพิ่มสลิป / ใบเสร็จอีกใบ (แนบแล้ว ${attachedSlips.length} ใบ)`
       : "+ เลือกรูปสลิป / ใบเสร็จ (เลือกได้หลายใบ)";
 
-    const ocrSum = Math.round(attachedSlips.reduce((s, x) => s + (Number(x.ocrAmount) || 0), 0) * 100) / 100;
+    const ocrSum = getAttachedSlipsTotal();
     const anyUploading = attachedSlips.some((s) => !s.uploadDone);
 
-    if (ocrSum > 0) {
+    if (ocrSum > 0 && !isSeparateMode()) {
       ocrStatusEl.classList.remove("hidden");
       ocrStatusEl.innerHTML = `<button id="fwUseOcrSumBtn" type="button" class="underline font-bold">✨ สแกนยอดรวมจากสลิปได้ ${formatBaht(ocrSum)} — แตะเพื่อกรอกลงช่องยอดรวม</button>`;
       ocrStatusEl.querySelector("#fwUseOcrSumBtn")?.addEventListener("click", () => {
+        userEditedSlipTotal = false;
         slipTotalEl.value = ocrSum;
         calcNet();
       });
@@ -2811,16 +2911,22 @@ function openFundWithdrawSheet() {
       ocrStatusEl.textContent = "⏳ กำลังย่อภาพ อัปโหลด และสแกนสลิป...";
     } else if (attachedSlips.length > 0) {
       ocrStatusEl.classList.remove("hidden");
-      ocrStatusEl.textContent = `✅ อัปโหลดสลิปครบ ${attachedSlips.length} ใบแล้ว`;
+      ocrStatusEl.textContent = isSeparateMode()
+        ? `✅ อัปโหลดครบ ${attachedSlips.length} สลิป • แยกบันทึกเป็น ${attachedSlips.length} รายการตามวัน-เวลาแต่ละสลิป`
+        : `✅ อัปโหลดสลิปครบ ${attachedSlips.length} ใบแล้ว`;
     } else {
       ocrStatusEl.classList.add("hidden");
       ocrStatusEl.textContent = "";
     }
 
-    // Grouped summary card (จัดกลุ่มสลิปตามหมวดหมู่เบิกกองกลาง)
     renderGroupSummary();
 
-    previewListEl.innerHTML = attachedSlips.map((s, idx) => `
+    const sepMode = isSeparateMode();
+    previewListEl.innerHTML = attachedSlips.map((s, idx) => {
+      const amtVal = s.amount !== "" && s.amount != null ? s.amount : (s.ocrAmount || "");
+      const dateVal = s.date || s.ocrDate || defaultToday;
+      const timeVal = s.time || s.ocrTime || defaultNow;
+      return `
       <div class="apple-sub rounded-xl p-2.5 space-y-2">
         <div class="flex items-start gap-2.5">
           ${s.dataUrl
@@ -2835,21 +2941,69 @@ function openFundWithdrawSheet() {
           </div>
           <button type="button" data-fw-rm-slip="${s.id}" class="apple-sub w-7 h-7 rounded-lg text-xs font-bold t-danger flex-shrink-0">✕</button>
         </div>
-        <div class="grid grid-cols-2 gap-1.5 pt-1 border-t" style="border-color: var(--card-border);">
+
+        ${sepMode ? `
+          <div class="grid grid-cols-3 gap-1.5 pt-1 border-t" style="border-color: var(--card-border);">
+            <div>
+              <label class="text-[9px] t-muted block">ยอดเงิน (฿)</label>
+              <input data-fw-slip-amt="${s.id}" type="number" step="0.01" value="${escapeHtml(amtVal)}" placeholder="0.00" class="w-full apple-sub rounded-lg px-2 py-1 text-xs font-black t-accent outline-none" />
+            </div>
+            <div>
+              <label class="text-[9px] t-muted block">วันที่</label>
+              <input data-fw-slip-date="${s.id}" type="text" value="${escapeHtml(dateVal)}" placeholder="ว/ด/ป" class="w-full apple-sub rounded-lg px-2 py-1 text-[11px] font-semibold t-main outline-none" />
+            </div>
+            <div>
+              <label class="text-[9px] t-muted block">เวลา</label>
+              <input data-fw-slip-time="${s.id}" type="text" value="${escapeHtml(timeVal)}" placeholder="HH:mm" class="w-full apple-sub rounded-lg px-2 py-1 text-[11px] font-semibold t-main outline-none" />
+            </div>
+          </div>` : ""}
+
+        <div class="grid grid-cols-2 gap-1.5 ${sepMode ? "" : "pt-1 border-t"}" style="border-color: var(--card-border);">
           <select data-fw-slip-cat="${s.id}" class="apple-sub rounded-lg px-2 py-1 text-[11px] font-bold t-main outline-none" style="background: var(--card-solid);">
             ${WITHDRAW_CATEGORIES.map((c) => `<option value="${c.id}" ${c.id === (s.category || "other") ? "selected" : ""}>${c.label}</option>`).join("")}
           </select>
           <input data-fw-slip-detail="${s.id}" type="text" value="${escapeHtml(s.detail || "")}" placeholder="รายละเอียดสลิป..." class="apple-sub rounded-lg px-2 py-1 text-[11px] t-main outline-none" />
         </div>
-      </div>`).join("");
+      </div>`;
+    }).join("");
 
     previewListEl.querySelectorAll("[data-fw-rm-slip]").forEach((btn) => {
       btn.addEventListener("click", () => {
         playMicroSound("tap");
         const i = attachedSlips.findIndex((x) => x.id === btn.getAttribute("data-fw-rm-slip"));
         if (i !== -1) attachedSlips.splice(i, 1);
+        syncCombinedHeaderFromSlips();
         renderSlipPreviews();
         applyGroupedSlipsToItems(false);
+      });
+    });
+
+    previewListEl.querySelectorAll("[data-fw-slip-amt]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const target = attachedSlips.find((x) => x.id === inp.getAttribute("data-fw-slip-amt"));
+        if (!target) return;
+        target.amount = inp.value;
+        target.userEditedAmount = true;
+        renderGroupSummary();
+        calcNet();
+      });
+    });
+
+    previewListEl.querySelectorAll("[data-fw-slip-date]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const target = attachedSlips.find((x) => x.id === inp.getAttribute("data-fw-slip-date"));
+        if (!target) return;
+        target.date = inp.value;
+        target.userEditedDate = true;
+      });
+    });
+
+    previewListEl.querySelectorAll("[data-fw-slip-time]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const target = attachedSlips.find((x) => x.id === inp.getAttribute("data-fw-slip-time"));
+        if (!target) return;
+        target.time = inp.value;
+        target.userEditedTime = true;
       });
     });
 
@@ -2900,9 +3054,25 @@ function openFundWithdrawSheet() {
     calcNet();
   };
 
+  modeSeparateBtn.addEventListener("click", () => {
+    playMicroSound("tap");
+    batchMode = "separate";
+    userPickedMode = true;
+    renderSlipPreviews();
+  });
+
+  modeCombinedBtn.addEventListener("click", () => {
+    playMicroSound("tap");
+    batchMode = "combined";
+    userPickedMode = true;
+    syncCombinedHeaderFromSlips();
+    renderSlipPreviews();
+    applyGroupedSlipsToItems(false);
+  });
+
   body.querySelector("#fwAddItemBtn").addEventListener("click", () => { playMicroSound("tap"); userEditedItems = true; draftItems.push({ name: "", category: "supplies", amount: "" }); renderItemRows(); });
   hasPersonalEl.addEventListener("change", () => { personalFieldsEl.classList.toggle("hidden", !hasPersonalEl.checked); calcNet(); });
-  slipTotalEl.addEventListener("input", calcNet);
+  slipTotalEl.addEventListener("input", () => { userEditedSlipTotal = true; calcNet(); });
   personalAmtEl.addEventListener("input", calcNet);
   dateInputEl.addEventListener("input", () => { userEditedDate = true; });
   timeInputEl.addEventListener("input", () => { userEditedTime = true; });
@@ -2920,33 +3090,43 @@ function openFundWithdrawSheet() {
       const entry = startSlipFileUpload(file, {
         onUpdate: (updated) => {
           if (updated.ocrDone) {
-            const totalOcr = Math.round(attachedSlips.reduce((sum, x) => sum + (Number(x.ocrAmount) || 0), 0) * 100) / 100;
-            if (totalOcr > 0 && !(parseFloat(slipTotalEl.value) > 0)) {
-              slipTotalEl.value = totalOcr;
-              calcNet();
-            }
-            if (updated.ocrDate && !userEditedDate) dateInputEl.value = updated.ocrDate;
-            if (updated.ocrTime && !userEditedTime) timeInputEl.value = updated.ocrTime;
+            if (!updated.userEditedAmount && updated.ocrAmount) updated.amount = String(updated.ocrAmount);
+            if (!updated.userEditedDate && updated.ocrDate) updated.date = updated.ocrDate;
+            if (!updated.userEditedTime && updated.ocrTime) updated.time = updated.ocrTime;
+            syncCombinedHeaderFromSlips();
             applyGroupedSlipsToItems(false);
           }
           renderSlipPreviews();
         },
         runOcr: true
       });
+      entry.amount = "";
+      entry.date = "";
+      entry.time = "";
       attachedSlips.push(entry);
     });
+    if (attachedSlips.length > 1 && !userPickedMode) {
+      batchMode = "separate";
+    }
+    syncCombinedHeaderFromSlips();
     renderSlipPreviews();
   });
 
   saveBtn.addEventListener("click", async () => {
     if (isSaving) return;
-    const { slipTotal, personalAmt, netAmount } = calcNet();
-    if (netAmount <= 0) return showIsland("กรุณากรอกยอดเบิกเข้าบ้านให้มากกว่า 0 บาท", "⚠️");
     const memberId = body.querySelector("#fwMemberSelect").value;
-    const dateStr = dateInputEl.value.trim() || getThaiTodayStr();
-    const timeStr = timeInputEl.value.trim() || getCurrentTimeStr();
-    const personalNote = body.querySelector("#fwPersonalNote").value.trim();
-    const validItems = draftItems.map((it) => ({ name: it.name.trim() || WITHDRAW_CATEGORIES.find((c) => c.id === it.category)?.label || "ของใช้บ้าน", category: it.category, amount: parseFloat(it.amount) || 0 })).filter((it) => it.name);
+    const sepMode = isSeparateMode();
+
+    if (sepMode) {
+      for (let i = 0; i < attachedSlips.length; i++) {
+        if (getSlipEffectiveAmount(attachedSlips[i]) <= 0) {
+          return showIsland(`กรุณากรอกยอดเงินของสลิปที่ ${i + 1} ให้มากกว่า 0 บาท`, "⚠️");
+        }
+      }
+    } else {
+      const { netAmount } = calcNet();
+      if (netAmount <= 0) return showIsland("กรุณากรอกยอดเบิกเข้าบ้านให้มากกว่า 0 บาท", "⚠️");
+    }
 
     isSaving = true;
     saveBtn.disabled = true;
@@ -2969,67 +3149,120 @@ function openFundWithdrawSheet() {
           triggerHaptic([35, 45, 35]);
           isSaving = false;
           saveBtn.disabled = false;
-          saveBtn.textContent = "✅ ยืนยันเบิกเงินจากกองกลาง";
+          calcNet();
           return showIsland("🚨 ตรวจพบรูปสลิปซ้ำกับที่เคยแนบในเดือนนี้!", "🚫");
         }
         newHashes.push(fp);
       }
 
-      const slipsPayload = attachedSlips
-        .filter((s) => s.url)
-        .map((s) => ({
-          url: s.url,
-          date: s.ocrDate || dateStr,
-          slipTime: s.ocrTime || timeStr,
-          amount: Number(s.ocrAmount) || 0,
-          imageHash: s.imageHash || "",
-          detail: (s.detail || s.ocrDetail || "").trim(),
-          category: s.category || s.ocrCategory || "other"
-        }));
+      if (sepMode) {
+        const baseTs = Date.now();
+        const withdrawalsBatch = attachedSlips.map((s, idx) => {
+          const amt = getSlipEffectiveAmount(s);
+          const sDate = (s.date || s.ocrDate || defaultToday).trim() || defaultToday;
+          const sTime = (s.time || s.ocrTime || defaultNow).trim() || defaultNow;
+          const sCat = s.category || s.ocrCategory || "other";
+          const sDetail = (s.detail || s.ocrDetail || "").trim() || getWithdrawCategoryLabel(sCat).replace(/^[^\s]+\s+/, "");
+          const singleSlip = s.url
+            ? [{ url: s.url, date: sDate, slipTime: sTime, amount: amt, imageHash: s.imageHash || "", detail: sDetail, category: sCat }]
+            : [];
+          return {
+            id: `fw_${baseTs}_${idx}`,
+            memberId,
+            date: sDate,
+            slipTime: sTime,
+            slipTotal: amt,
+            personalAmount: 0,
+            personalNote: "",
+            amount: amt,
+            items: [{ name: sDetail, category: sCat, amount: amt }],
+            summaryText: sDetail,
+            slips: singleSlip,
+            slipUrl: singleSlip[0]?.url || "",
+            url: singleSlip[0]?.url || ""
+          };
+        });
 
-      const saved = await appendFundWithdrawal(
-        state.monthKey,
-        {
-          id: `fw_${Date.now()}`,
-          memberId,
-          date: dateStr,
-          slipTime: slipsPayload[0]?.slipTime || timeStr,
-          slipTotal,
-          personalAmount: personalAmt,
-          personalNote,
-          amount: netAmount,
-          items: validItems,
-          summaryText: validItems.map((x) => x.name).join(", "),
-          slips: slipsPayload,
-          slipUrl: slipsPayload[0]?.url || "",
-          url: slipsPayload[0]?.url || ""
-        },
-        newHashes
-      );
+        const saved = await appendFundWithdrawals(state.monthKey, withdrawalsBatch, newHashes);
+        if (state.monthData) {
+          state.monthData.fundWithdrawals = saved.fundWithdrawals;
+        }
 
-      if (state.monthData) {
-        state.monthData.fundWithdrawals = saved.fundWithdrawals;
+        const totalBatchAmt = Math.round(withdrawalsBatch.reduce((sum, x) => sum + x.amount, 0) * 100) / 100;
+        const stats = { ...(state.globalData?.stats || {}) };
+        const uStat = getMemberStats(memberId);
+        uStat.totalSlips = (uStat.totalSlips || 0) + attachedSlips.filter((s) => s.url).length;
+        stats[memberId] = uStat;
+        updateGlobalField({ stats }).catch(() => {});
+
+        playMicroSound("success");
+        spawnCelebration("confetti", 28);
+        closeSheet();
+        renderAllViews();
+        showIsland(`เบิกกองกลาง ${withdrawalsBatch.length} รายการ (รวม ${formatBaht(totalBatchAmt)}) เรียบร้อยแล้ว`, "💸");
+      } else {
+        const { slipTotal, personalAmt, netAmount } = calcNet();
+        const dateStr = dateInputEl.value.trim() || defaultToday;
+        const timeStr = timeInputEl.value.trim() || defaultNow;
+        const personalNote = body.querySelector("#fwPersonalNote").value.trim();
+        const validItems = draftItems.map((it) => ({ name: it.name.trim() || WITHDRAW_CATEGORIES.find((c) => c.id === it.category)?.label || "ของใช้บ้าน", category: it.category, amount: parseFloat(it.amount) || 0 })).filter((it) => it.name);
+
+        const slipsPayload = attachedSlips
+          .filter((s) => s.url)
+          .map((s) => ({
+            url: s.url,
+            date: s.date || s.ocrDate || dateStr,
+            slipTime: s.time || s.ocrTime || timeStr,
+            amount: getSlipEffectiveAmount(s),
+            imageHash: s.imageHash || "",
+            detail: (s.detail || s.ocrDetail || "").trim(),
+            category: s.category || s.ocrCategory || "other"
+          }));
+
+        const saved = await appendFundWithdrawal(
+          state.monthKey,
+          {
+            id: `fw_${Date.now()}`,
+            memberId,
+            date: dateStr,
+            slipTime: slipsPayload[0]?.slipTime || timeStr,
+            slipTotal,
+            personalAmount: personalAmt,
+            personalNote,
+            amount: netAmount,
+            items: validItems,
+            summaryText: validItems.map((x) => x.name).join(", "),
+            slips: slipsPayload,
+            slipUrl: slipsPayload[0]?.url || "",
+            url: slipsPayload[0]?.url || ""
+          },
+          newHashes
+        );
+
+        if (state.monthData) {
+          state.monthData.fundWithdrawals = saved.fundWithdrawals;
+        }
+
+        const stats = { ...(state.globalData?.stats || {}) };
+        const uStat = getMemberStats(memberId);
+        if (slipsPayload.length > 0) uStat.totalSlips = (uStat.totalSlips || 0) + slipsPayload.length;
+        stats[memberId] = uStat;
+        updateGlobalField({ stats }).catch(() => {});
+
+        playMicroSound("success");
+        spawnCelebration("confetti", 28);
+        closeSheet();
+        renderAllViews();
+        showIsland(
+          `เบิกกองกลาง ${formatBaht(netAmount)}${slipsPayload.length > 0 ? ` (${slipsPayload.length} สลิป)` : ""} เรียบร้อยแล้ว`,
+          "💸"
+        );
       }
-
-      const stats = { ...(state.globalData?.stats || {}) };
-      const uStat = getMemberStats(memberId);
-      if (slipsPayload.length > 0) uStat.totalSlips = (uStat.totalSlips || 0) + slipsPayload.length;
-      stats[memberId] = uStat;
-      updateGlobalField({ stats }).catch(() => {});
-
-      playMicroSound("success");
-      spawnCelebration("confetti", 28);
-      closeSheet();
-      renderAllViews();
-      showIsland(
-        `เบิกกองกลาง ${formatBaht(netAmount)}${slipsPayload.length > 0 ? ` (${slipsPayload.length} สลิป)` : ""} เรียบร้อยแล้ว`,
-        "💸"
-      );
     } catch (err) {
-      console.error("appendFundWithdrawal failed:", err);
+      console.error("save fund withdrawal failed:", err);
       isSaving = false;
       saveBtn.disabled = false;
-      saveBtn.textContent = "✅ ยืนยันเบิกเงินจากกองกลาง";
+      calcNet();
       showIsland("บันทึกไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่", "⚠️");
     }
   });
@@ -3532,7 +3765,7 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
         ? `🔍 รวมจาก ${ocrAmounts.length} สลิป: ${formatBaht(latestOcrTotal)}`
         : `🔍 อ่านยอดจากสลิปได้: ${formatBaht(latestOcrTotal)}`;
       ocrSuggestBox.classList.remove("hidden");
-      if (!userEditedAmount && attachedSlips.length === 1 && ocrAmounts.length === 1) {
+      if (!userEditedAmount && latestOcrTotal > 0) {
         amtInput.value = latestOcrTotal;
         redrawQr();
       }

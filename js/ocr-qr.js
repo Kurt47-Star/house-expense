@@ -157,6 +157,7 @@ export function classifyWithdrawCategory(rawText = "") {
 
 function cleanSlipDetailSnippet(str = "") {
   return String(str || "")
+    .replace(/^(?:บันทึก\s*ช่วยจำ|ช่วยจำ|บันทึก\s*เพิ่มเติม|หมายเหตุ|รายละเอียด)\s*[:\-–—]?\s*/i, "")
     .replace(/\b(?:xxx|x{2,})[\dx\-]+/gi, "")
     .replace(/\b\d{10,}\b/g, "")
     .replace(/^(?:[:\-–—•|>]+|\s+)+/, "")
@@ -260,7 +261,7 @@ export function parseSlipText(rawText = "") {
 
   // 4) ดึงรายละเอียด / บันทึกช่วยจำ / ร้านค้า
   let memo = "";
-  const memoRe = /^(?:บันทึกช่วยจำ|บันทึกเพิ่มเติม|หมายเหตุ|รายละเอียด|บันทึก|ข้อความ|memo|note|remark|description)\s*[:\-–—]?\s*(.*)$/i;
+  const memoRe = /^(?:บันทึก\s*ช่วยจำ|ช่วยจำ|บันทึก\s*เพิ่มเติม|หมายเหตุ|รายละเอียด|บันทึก|ข้อความ|memo|note|remark|description)\s*[:\-–—]?\s*(.*)$/i;
   for (let i = 0; i < lines.length; i++) {
     const m = lines[i].match(memoRe);
     if (m) {
