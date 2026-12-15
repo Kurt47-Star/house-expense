@@ -5,6 +5,8 @@ import {
   subscribeHouseGlobal,
   updateMonthField,
   updateGlobalField,
+  appendFundDeposit,
+  addSlipsToFundDeposit,
   saveElectricConfig,
   getMonthElectricConfig,
   HOUSE_PROMPTPAY_ID
@@ -29,6 +31,7 @@ import {
   compressSlipImage,
   uploadSlipToImgBB,
   scanSlipAmount,
+  computeImageHash,
   buildSlipFingerprint,
   isDuplicateSlip,
   renderPromptPayQr
@@ -316,9 +319,54 @@ function getFuelRoundInfo(monthData, weekNum = state.activeFuelWeek) {
   return { weekNum, totalAmount, note, completed, paidMembers, perPerson, paidCount, collected, remaining, fillPct };
 }
 
+function getDepositWeekNum(dep) {
+  const direct = Number(dep?.weekNum);
+  if (Number.isInteger(direct) && direct >= 1 && direct <= 4) return direct;
+  const m = String(dep?.note || "").match(/สัปดาห์\s*(?:ที่\s*)?([1-4])/);
+  return m ? Number(m[1]) : null;
+}
+
+function getDepositSlips(dep) {
+  const weekNum = getDepositWeekNum(dep);
+  const rawList = Array.isArray(dep?.slips)
+    ? dep.slips
+    : (dep?.slips && typeof dep.slips === "object" ? Object.values(dep.slips) : []);
+  const out = [];
+  const seen = new Set();
+  rawList.forEach((s) => {
+    const u = typeof s === "string" ? s : (s?.url || s?.slipUrl || "");
+    if (!u || seen.has(u)) return;
+    seen.add(u);
+    out.push({
+      url: u,
+      date: (typeof s === "object" && s?.date) || dep?.date || "",
+      slipTime: (typeof s === "object" && s?.slipTime) || dep?.slipTime || "",
+      amount: (typeof s === "object" && Number(s?.amount)) || Number(dep?.amount) || 0,
+      weekNum,
+      depositId: dep?.id || "",
+      note: dep?.note || ""
+    });
+  });
+  const single = dep?.slipUrl || dep?.url || "";
+  if (single && !seen.has(single)) {
+    out.unshift({
+      url: single,
+      date: dep?.date || "",
+      slipTime: dep?.slipTime || "",
+      amount: Number(dep?.amount) || 0,
+      weekNum,
+      depositId: dep?.id || "",
+      note: dep?.note || ""
+    });
+  }
+  return out;
+}
+
 function computeDepositDrivenFund(monthData) {
   const rate = Number(monthData?.weeklyTargetPerPerson) || 150;
-  const generalDeposits = cleanList(monthData?.fundDeposits).filter((d) => d.purpose !== "settle" && Number(d.amount) > 0);
+  const generalDeposits = cleanList(monthData?.fundDeposits).filter(
+    (d) => d.purpose !== "settle" && (Number(d.amount) > 0 || getDepositSlips(d).length > 0)
+  );
   const withdrawals = cleanList(monthData?.fundWithdrawals).filter((w) => Number(w.amount) > 0);
   const totalWithdrawals = Math.round(withdrawals.reduce((s, w) => s + Number(w.amount || 0), 0) * 100) / 100;
 
@@ -326,7 +374,7 @@ function computeDepositDrivenFund(monthData) {
   MEMBERS.forEach((m) => { byMember[m.id] = { total: 0, deposits: [] }; });
   generalDeposits.forEach((d) => {
     if (!byMember[d.memberId]) return;
-    byMember[d.memberId].total = Math.round((byMember[d.memberId].total + Number(d.amount)) * 100) / 100;
+    byMember[d.memberId].total = Math.round((byMember[d.memberId].total + (Number(d.amount) || 0)) * 100) / 100;
     byMember[d.memberId].deposits.push(d);
   });
 
@@ -334,15 +382,37 @@ function computeDepositDrivenFund(monthData) {
   const netBalance = Math.round((totalCollected - totalWithdrawals) * 100) / 100;
 
   const getWeekStatus = (memberId, weekNum) => {
+    const memberDeposits = byMember[memberId]?.deposits || [];
     const deposited = byMember[memberId]?.total || 0;
     const neededCumulative = weekNum * rate;
     const isPaid = deposited >= neededCumulative;
     const totalOwedUpToWeek = isPaid ? 0 : Math.max(0, Math.round((neededCumulative - deposited) * 100) / 100);
     const remainingForWeek = isPaid ? 0 : Math.min(rate, totalOwedUpToWeek);
     const unpaidWeeksCount = isPaid || rate <= 0 ? 0 : Math.ceil(totalOwedUpToWeek / rate);
-    const latestSlip = [...(byMember[memberId]?.deposits || [])].reverse().find((x) => x.slipUrl || x.url);
-    const latestSlipUrl = latestSlip ? (latestSlip.slipUrl || latestSlip.url || "") : "";
-    return { deposited, neededCumulative, isPaid, remainingForWeek, totalOwedUpToWeek, unpaidWeeksCount, latestSlip: latestSlipUrl };
+
+    const allSlips = [];
+    const weekSlips = [];
+    memberDeposits.forEach((dep) => {
+      const depWk = getDepositWeekNum(dep);
+      const slips = getDepositSlips(dep);
+      slips.forEach((sl) => {
+        allSlips.push(sl);
+        if (depWk === weekNum) weekSlips.push(sl);
+      });
+    });
+
+    const latestSlip = weekSlips.length > 0 ? weekSlips[weekSlips.length - 1].url : "";
+    return {
+      deposited,
+      neededCumulative,
+      isPaid,
+      remainingForWeek,
+      totalOwedUpToWeek,
+      unpaidWeeksCount,
+      weekSlips,
+      allSlips,
+      latestSlip
+    };
   };
 
   return { rate, totalCollected, totalWithdrawals, netBalance, generalDeposits, withdrawals, byMember, getWeekStatus };
@@ -554,6 +624,100 @@ function openSlipViewer(slipUrl, title = "สลิปโอนเงิน", me
       <a href="${slipUrl}" target="_blank" rel="noopener noreferrer" class="btn-accent inline-block w-full py-2.5 rounded-2xl text-xs font-bold">🔗 เปิดรูปสลิปขนาดเต็ม</a>
     </div>`
   );
+}
+
+function openMultiSlipViewer(slips = [], title = "สลิปโอนเงิน", metaText = "") {
+  playMicroSound("tap");
+  const valid = (Array.isArray(slips) ? slips : []).filter((s) => s && (s.url || typeof s === "string"));
+  if (valid.length === 0) return showIsland("รายการนี้ไม่ได้แนบรูปสลิปไว้", "📄");
+  if (valid.length === 1) {
+    const u = typeof valid[0] === "string" ? valid[0] : valid[0].url;
+    return openSlipViewer(u, title, metaText);
+  }
+  openSheet(
+    `🖼️ ${title} (${valid.length} สลิป)`,
+    `<div class="space-y-3">
+      ${metaText ? `<div class="text-xs t-muted text-center">${metaText}</div>` : ""}
+      ${valid.map((s, idx) => {
+        const u = typeof s === "string" ? s : s.url;
+        const dt = typeof s === "object" ? [s.date, s.slipTime].filter(Boolean).join(" ") : "";
+        return `
+          <div class="apple-sub rounded-2xl p-2.5 space-y-2">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="font-bold t-accent">สลิปที่ ${idx + 1}</span>
+              <span class="t-muted">${dt || ""}</span>
+            </div>
+            <img src="${u}" alt="สลิปที่ ${idx + 1}" class="max-h-64 rounded-xl mx-auto object-contain" />
+            <a href="${u}" target="_blank" rel="noopener noreferrer" class="apple-sub block text-center py-2 rounded-xl text-[11px] font-bold t-accent">🔗 เปิดรูปขนาดเต็ม</a>
+          </div>`;
+      }).join("")}
+    </div>`
+  );
+}
+
+// Fast parallel slip compression + ImgBB upload (never blocked by slow OCR)
+function startSlipFileUpload(file, { onUpdate = () => {}, runOcr = true } = {}) {
+  const entry = {
+    id: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    fileName: file?.name || "slip.jpg",
+    dataUrl: "",
+    url: "",
+    imageHash: "",
+    ocrAmount: null,
+    ocrDate: "",
+    ocrTime: "",
+    uploading: true,
+    uploadDone: false,
+    ocrDone: !runOcr,
+    readyPromise: null
+  };
+
+  entry.readyPromise = (async () => {
+    const compressed = await compressSlipImage(file, 960, 0.78);
+    entry.dataUrl = compressed.dataUrl;
+    entry.imageHash = computeImageHash(compressed.base64);
+    onUpdate(entry);
+
+    // Start ImgBB upload immediately (in parallel with OCR)
+    const uploadTask = (async () => {
+      try {
+        const up = await uploadSlipToImgBB(compressed.base64);
+        entry.url = up.url;
+      } catch (_) {
+        try {
+          const compact = await compressSlipImage(file, 640, 0.6);
+          entry.url = compact.dataUrl;
+        } catch (__) {
+          entry.url = compressed.dataUrl;
+        }
+      } finally {
+        entry.uploading = false;
+        entry.uploadDone = true;
+        onUpdate(entry);
+      }
+    })();
+
+    // Run OCR in background without blocking uploadTask or confirm
+    if (runOcr) {
+      scanSlipAmount(compressed.dataUrl)
+        .then((ocr) => {
+          entry.ocrAmount = ocr?.amount || null;
+          entry.ocrDate = ocr?.date || "";
+          entry.ocrTime = ocr?.time || "";
+          entry.ocrDone = true;
+          onUpdate(entry);
+        })
+        .catch(() => {
+          entry.ocrDone = true;
+          onUpdate(entry);
+        });
+    }
+
+    await uploadTask;
+    return entry;
+  })();
+
+  return entry;
 }
 
 function avatarHTML(emoji, frameId = "none", sizeCls = "w-10 h-10 text-lg") {
@@ -1112,6 +1276,9 @@ function renderFundTab() {
         const mPrefs = getUserPrefs(m.id);
         const fObj = AVATAR_FRAMES.find((x) => x.id === mPrefs.avatarFrame) || AVATAR_FRAMES[0];
         const safeFrame = isCosmeticUnlocked(fObj.reqAch, m.id) ? fObj.id : "none";
+        const weekSlipCount = st.weekSlips.length;
+        const hasAnySlip = weekSlipCount > 0 || st.allSlips.length > 0;
+        const slipBtnLabel = weekSlipCount > 1 ? `🖼️ ${weekSlipCount}` : weekSlipCount === 1 ? "🖼️" : "🖼️";
         return `
           <div class="glass-card p-3 flex items-center justify-between gap-2 ${isMe ? "my-card-highlight" : ""}">
             <div class="flex items-center gap-2.5 min-w-0">
@@ -1119,14 +1286,16 @@ function renderFundTab() {
               <div class="min-w-0">
                 <div class="text-sm font-bold t-main truncate">${m.name}</div>
                 <div class="text-[11px] font-bold ${st.isPaid ? "t-success" : "t-warning"}">
-                  ${st.isPaid ? `✅ โอนแล้ว` : `🔔 ค้าง ${formatBaht(st.remainingForWeek)}`}
+                  ${st.isPaid
+                    ? `✅ โอนแล้ว${weekSlipCount > 0 ? ` (${weekSlipCount} สลิป)` : ""}`
+                    : `🔔 ค้าง ${formatBaht(st.remainingForWeek)}${weekSlipCount > 0 ? ` • ${weekSlipCount} สลิป` : ""}`}
                 </div>
               </div>
             </div>
             <div class="flex items-center gap-1.5 flex-shrink-0">
-              ${st.latestSlip ? `<button type="button" data-view-slip="${st.latestSlip}" data-slip-title="สลิปกองกลาง • ${m.name}" class="apple-sub px-2.5 py-2 rounded-xl text-[11px] font-bold t-accent">🖼️</button>` : ""}
+              ${hasAnySlip ? `<button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-2 rounded-xl text-[11px] font-bold t-accent active:scale-95 transition" title="ดู / แนบสลิปเพิ่ม">${slipBtnLabel}</button>` : ""}
               ${st.isPaid
-                ? `<span class="apple-sub px-3 py-1.5 rounded-xl text-xs font-bold t-success">ครบแล้ว</span>`
+                ? `<button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-success active:scale-95 transition">+ สลิป</button>`
                 : `<button type="button" data-pay-wf="${m.id}" data-pay-amt="${st.remainingForWeek}" class="btn-accent px-3 py-2 rounded-xl text-xs font-bold">โอน ${formatBaht(st.remainingForWeek)}</button>`}
             </div>
           </div>`;
@@ -1141,8 +1310,8 @@ function renderFundTab() {
   wkBox.querySelectorAll("[data-pay-wf]").forEach((btn) => {
     btn.addEventListener("click", () => openWeeklyFundPaySheet(btn.getAttribute("data-pay-wf"), wk, Number(btn.getAttribute("data-pay-amt"))));
   });
-  wkBox.querySelectorAll("[data-view-slip]").forEach((btn) => {
-    btn.addEventListener("click", () => openSlipViewer(btn.getAttribute("data-view-slip"), btn.getAttribute("data-slip-title")));
+  wkBox.querySelectorAll("[data-open-fund-slips]").forEach((btn) => {
+    btn.addEventListener("click", () => openMemberFundSlipsSheet(btn.getAttribute("data-open-fund-slips"), wk));
   });
 
   const stBox = document.getElementById("fundView-settle");
@@ -1186,7 +1355,19 @@ function renderFundTab() {
   const historyItems = [];
   cleanList(state.monthData.fundDeposits).forEach((d) => {
     const m = getMemberById(d.memberId);
-    historyItems.push({ id: d.id, type: "deposit", icon: "📥", title: `${m.name} • ${d.note || "โอนเข้ากองกลาง"}`, sub: `${m.emoji} ${d.date || "-"}`, amountText: `+${formatBaht(d.amount)}`, amountCls: "t-success", slipUrl: d.slipUrl || d.url || "" });
+    const depSlips = getDepositSlips(d);
+    const slipCountText = depSlips.length > 1 ? ` • ${depSlips.length} สลิป` : "";
+    historyItems.push({
+      id: d.id,
+      type: "deposit",
+      icon: "📥",
+      title: `${m.name} • ${d.note || "โอนเข้ากองกลาง"}`,
+      sub: `${m.emoji} ${d.date || "-"}${slipCountText}`,
+      amountText: Number(d.amount) > 0 ? `+${formatBaht(d.amount)}` : `${depSlips.length} สลิป`,
+      amountCls: "t-success",
+      slipUrl: depSlips[0]?.url || "",
+      slips: depSlips
+    });
   });
   cleanList(state.monthData.fundWithdrawals).forEach((w) => {
     const m = getMemberById(w.memberId);
@@ -1217,22 +1398,36 @@ function renderFundTab() {
   });
 
   const histEl = document.getElementById("fundHistoryList");
-  histEl.innerHTML = historyItems.length === 0
+  const reversedHistory = historyItems.reverse();
+  histEl.innerHTML = reversedHistory.length === 0
     ? `<div class="text-xs t-muted text-center py-3">ยังไม่มีรายการเดือนนี้</div>`
-    : historyItems.reverse().map((h) => `
-        <div class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-2">
-          <div class="min-w-0 flex-1">
-            <div class="text-xs font-bold t-main truncate">${h.icon} ${h.title}</div>
-            <div class="text-[10px] t-muted mt-0.5 leading-snug">${h.sub}</div>
-          </div>
-          <div class="flex items-center gap-1.5 flex-shrink-0">
-            <div class="text-xs font-black ${h.amountCls}">${h.amountText}</div>
-            ${h.slipUrl ? `<button type="button" data-hist-slip="${h.slipUrl}" data-hist-title="${h.title}" data-hist-meta="${h.sub} (${h.amountText})" class="apple-sub px-2 py-1 rounded-lg text-[10px] font-bold t-accent">🖼️</button>` : ""}
-            <button type="button" data-del-tx-type="${h.type}" data-del-tx-id="${h.id}" title="ลบรายการนี้" class="apple-sub px-2 py-1 rounded-lg text-[10px] font-bold t-danger active:scale-90 transition">🗑️</button>
-          </div>
-        </div>`).join("");
+    : reversedHistory.map((h, idx) => {
+        const slipCount = Array.isArray(h.slips) ? h.slips.length : (h.slipUrl ? 1 : 0);
+        return `
+          <div class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-2">
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-bold t-main truncate">${h.icon} ${h.title}</div>
+              <div class="text-[10px] t-muted mt-0.5 leading-snug">${h.sub}</div>
+            </div>
+            <div class="flex items-center gap-1.5 flex-shrink-0">
+              <div class="text-xs font-black ${h.amountCls}">${h.amountText}</div>
+              ${slipCount > 0 ? `<button type="button" data-hist-slip-idx="${idx}" class="apple-sub px-2 py-1 rounded-lg text-[10px] font-bold t-accent">🖼️${slipCount > 1 ? ` ${slipCount}` : ""}</button>` : ""}
+              <button type="button" data-del-tx-type="${h.type}" data-del-tx-id="${h.id}" title="ลบรายการนี้" class="apple-sub px-2 py-1 rounded-lg text-[10px] font-bold t-danger active:scale-90 transition">🗑️</button>
+            </div>
+          </div>`;
+      }).join("");
 
-  histEl.querySelectorAll("[data-hist-slip]").forEach((btn) => btn.addEventListener("click", () => openSlipViewer(btn.getAttribute("data-hist-slip"), btn.getAttribute("data-hist-title"), btn.getAttribute("data-hist-meta"))));
+  histEl.querySelectorAll("[data-hist-slip-idx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const h = reversedHistory[Number(btn.getAttribute("data-hist-slip-idx"))];
+      if (!h) return;
+      if (Array.isArray(h.slips) && h.slips.length > 1) {
+        openMultiSlipViewer(h.slips, h.title, `${h.sub} (${h.amountText})`);
+      } else {
+        openSlipViewer(h.slipUrl, h.title, `${h.sub} (${h.amountText})`);
+      }
+    });
+  });
   histEl.querySelectorAll("[data-del-tx-id]").forEach((btn) => btn.addEventListener("click", () => deleteTransaction(btn.getAttribute("data-del-tx-type"), btn.getAttribute("data-del-tx-id"))));
 
   if (state.currentTab === "fund" && state.fundTab === "history") {
@@ -2175,39 +2370,76 @@ function openHousePaySheet(memberId) {
   body.querySelector("#hpBtnSplit").addEventListener("click", () => setMode("split"));
   body.querySelectorAll(".hp-cat-cb").forEach((cb) => cb.addEventListener("change", refreshTotals));
   body.querySelector("#hpCopyPpBtn").addEventListener("click", copyPromptPayId);
-  body.querySelector("#hpSlipInput").addEventListener("change", async (e) => {
+  let pendingHpEntry = null;
+  body.querySelector("#hpSlipInput").addEventListener("change", (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const statusEl = body.querySelector("#hpOcrStatus");
     const imgEl = body.querySelector("#hpSlipPreview");
-    statusEl.classList.remove("hidden"); statusEl.textContent = "🗜️ กำลังย่อขนาดภาพสลิป...";
-    const compressed = await compressSlipImage(file);
-    imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
-    const ocr = await scanSlipAmount(compressed.dataUrl, (p) => { statusEl.textContent = `🔍 กำลังสแกนสลิป... ${p}%`; });
-    statusEl.textContent = ocr.amount ? `✅ อ่านยอดจากสลิปได้ ${formatBaht(ocr.amount)}` : "✅ อัปโหลดสลิปพร้อมบันทึก";
-    try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
+    statusEl.classList.remove("hidden");
+    statusEl.textContent = "⏳ กำลังอัปโหลดสลิป...";
+    pendingHpEntry = startSlipFileUpload(file, {
+      runOcr: true,
+      onUpdate: (ent) => {
+        if (ent.dataUrl) {
+          imgEl.src = ent.dataUrl;
+          imgEl.classList.remove("hidden");
+        }
+        if (ent.uploadDone) {
+          uploadedSlipUrl = ent.url;
+          statusEl.textContent = ent.ocrAmount
+            ? `✅ พร้อมบันทึก • OCR ${formatBaht(ent.ocrAmount)}`
+            : "✅ อัปโหลดสลิปพร้อมบันทึก";
+        }
+      }
+    });
   });
   body.querySelector("#hpConfirmBtn").addEventListener("click", async () => {
     const { ids, items, sum } = getSelection();
     if (ids.length === 0 || sum <= 0) return showIsland("กรุณาเลือกรายการที่ต้องการจ่าย", "⚠️");
-    const fp = buildSlipFingerprint({ amount: sum, dateStr: getThaiTodayStr(), note: `bill_${member.id}_${ids.join("_")}` });
-    const existingHashes = state.monthData?.slipHashes || [];
-    if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) { playMicroSound("alert"); triggerHaptic([35, 45, 35]); return showIsland("🚨 ตรวจพบสลิปซ้ำ!", "🚫"); }
-    const memberBills = structuredClone(state.monthData?.memberBills || {});
-    if (!memberBills[member.id]) memberBills[member.id] = { rent: false, water: false, electric: false, internet: false };
-    ids.forEach((k) => { memberBills[member.id][k] = true; });
-    const labelStr = payMode === "all" ? "จ่ายบิลรวมทุกหมวด" : items.map((c) => c.label).join(", ");
-    const billTransactions = [...allMemberBillSlips, { id: `btx_${Date.now()}`, memberId: member.id, amount: sum, date: getThaiTodayStr(), label: labelStr, slipUrl: uploadedSlipUrl, url: uploadedSlipUrl }];
-    const allFourPaid = BILL_CATEGORIES.every((c) => Boolean(memberBills[member.id][c.key]));
-    const stats = { ...(state.globalData?.stats || {}) };
-    const uStat = getMemberStats(member.id);
-    uStat.fastPay = (uStat.fastPay || 0) + 1;
-    if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
-    if (allFourPaid) uStat.fullBill = Math.max(1, uStat.fullBill || 0);
-    stats[member.id] = uStat;
-    playMicroSound("success"); spawnCelebration("confetti", 34); closeSheet();
-    showIsland(`${member.name} จ่ายค่าบ้าน ${formatBaht(sum)} สำเร็จ!`, "🏠");
-    await Promise.all([updateMonthField(state.monthKey, { memberBills, billTransactions, billSlips: billTransactions, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
+    const confirmBtn = body.querySelector("#hpConfirmBtn");
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "⏳ กำลังบันทึก...";
+    try {
+      if (pendingHpEntry) {
+        await pendingHpEntry.readyPromise;
+        uploadedSlipUrl = pendingHpEntry.url || uploadedSlipUrl;
+      }
+      const fp = buildSlipFingerprint({
+        amount: sum,
+        dateStr: getThaiTodayStr(),
+        note: `bill_${member.id}_${ids.join("_")}`,
+        imageHash: pendingHpEntry?.imageHash || ""
+      });
+      const existingHashes = state.monthData?.slipHashes || [];
+      if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
+        playMicroSound("alert");
+        triggerHaptic([35, 45, 35]);
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = "✅ ยืนยันแนบสลิป & บันทึกจ่ายบิล";
+        return showIsland("🚨 ตรวจพบสลิปซ้ำ!", "🚫");
+      }
+      const memberBills = structuredClone(state.monthData?.memberBills || {});
+      if (!memberBills[member.id]) memberBills[member.id] = { rent: false, water: false, electric: false, internet: false };
+      ids.forEach((k) => { memberBills[member.id][k] = true; });
+      const labelStr = payMode === "all" ? "จ่ายบิลรวมทุกหมวด" : items.map((c) => c.label).join(", ");
+      const billTransactions = [...allMemberBillSlips, { id: `btx_${Date.now()}`, memberId: member.id, amount: sum, date: getThaiTodayStr(), label: labelStr, slipUrl: uploadedSlipUrl, url: uploadedSlipUrl }];
+      const allFourPaid = BILL_CATEGORIES.every((c) => Boolean(memberBills[member.id][c.key]));
+      const stats = { ...(state.globalData?.stats || {}) };
+      const uStat = getMemberStats(member.id);
+      uStat.fastPay = (uStat.fastPay || 0) + 1;
+      if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
+      if (allFourPaid) uStat.fullBill = Math.max(1, uStat.fullBill || 0);
+      stats[member.id] = uStat;
+      await Promise.all([updateMonthField(state.monthKey, { memberBills, billTransactions, billSlips: billTransactions, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
+      playMicroSound("success"); spawnCelebration("confetti", 34); closeSheet();
+      showIsland(`${member.name} จ่ายค่าบ้าน ${formatBaht(sum)} สำเร็จ!`, "🏠");
+    } catch (err) {
+      console.error("save house bill failed:", err);
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = "✅ ยืนยันแนบสลิป & บันทึกจ่ายบิล";
+      showIsland("บันทึกจ่ายบิลไม่สำเร็จ กรุณาลองใหม่", "⚠️");
+    }
   });
   setMode("all");
 }
@@ -2216,48 +2448,443 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
   playMicroSound("tap");
   const member = getMemberById(memberId);
   const defaultAmt = suggestedAmount || Number(state.monthData?.weeklyTargetPerPerson) || 150;
-  let uploadedSlipUrl = "";
+  const attachedSlips = [];
+  let userEditedAmount = false;
+  let isSaving = false;
+
   openSheet(
     `💎 โอนเข้ากองกลาง (สัปดาห์ที่ ${weekNum})`,
-    `<div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between"><div><div class="text-xs font-bold t-accent">ยอดโอนเข้าบัญชี</div><div class="text-[10px] t-muted">บันทึกเข้าประวัติและอัปเดตสถานะอัตโนมัติ</div></div><input id="wfAmtInput" type="number" step="0.01" class="apple-sub rounded-xl px-2.5 py-1.5 text-lg font-black t-accent w-28 text-right outline-none" value="${defaultAmt}" /></div>
-    <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5"><div id="wfQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div><div class="min-w-0 flex-1 space-y-1"><div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div><div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div><button id="wfCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลข</button></div></div>
-    <div class="space-y-2"><label class="block text-[11px] font-bold t-muted">📎 แนบสลิปโอนเข้ากองกลาง:</label><input id="wfSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" /><div id="wfOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div><img id="wfSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" /><button id="wfConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนเข้ากองกลาง</button></div>`,
+    `<div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between gap-2">
+      <div>
+        <div class="text-xs font-bold t-accent">ยอดโอนเข้าบัญชี</div>
+        <div class="text-[10px] t-muted">บันทึกสัปดาห์ที่ ${weekNum} • แนบได้หลายสลิป</div>
+      </div>
+      <input id="wfAmtInput" type="number" inputmode="decimal" step="0.01" min="0" class="apple-sub rounded-xl px-2.5 py-1.5 text-lg font-black t-accent w-28 text-right outline-none" value="${defaultAmt}" />
+    </div>
+    <div id="wfOcrSuggestBox" class="hidden apple-sub rounded-2xl px-3 py-2 flex items-center justify-between gap-2 border" style="border-color: var(--accent);">
+      <span id="wfOcrSuggestText" class="text-[11px] font-bold t-accent"></span>
+      <button id="wfUseOcrAmtBtn" type="button" class="btn-accent px-2.5 py-1 rounded-lg text-[10px] font-bold flex-shrink-0">ใช้ยอดนี้</button>
+    </div>
+    <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5">
+      <div id="wfQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div>
+      <div class="min-w-0 flex-1 space-y-1">
+        <div class="text-xs font-bold t-main">📱 PromptPay QR</div>
+        <div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div>
+        <button id="wfCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลข</button>
+      </div>
+    </div>
+    <div class="space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[11px] font-bold t-muted">📎 แนบสลิปโอนเงิน (เพิ่มได้มากกว่า 1 ใบ)</span>
+        <span id="wfSlipCountBadge" class="text-[10px] font-bold t-accent">0 สลิป</span>
+      </div>
+      <input id="wfSlipInput" type="file" accept="image/*" multiple class="hidden" />
+      <button id="wfPickSlipBtn" type="button" class="w-full apple-sub py-2.5 px-3 rounded-xl text-xs font-bold t-accent border border-dashed active:scale-95 transition" style="border-color: var(--accent);">+ เลือกรูปสลิป / เพิ่มสลิปอีกใบ</button>
+      <div id="wfSlipList" class="space-y-2"></div>
+      <button id="wfConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนเข้ากองกลาง</button>
+    </div>`,
     `ผู้โอน: ${member.emoji} ${member.name}`
   );
+
   const body = document.getElementById("sheetBody");
   const amtInput = body.querySelector("#wfAmtInput");
+  const slipInput = body.querySelector("#wfSlipInput");
+  const pickSlipBtn = body.querySelector("#wfPickSlipBtn");
+  const slipListEl = body.querySelector("#wfSlipList");
+  const countBadgeEl = body.querySelector("#wfSlipCountBadge");
+  const ocrSuggestBox = body.querySelector("#wfOcrSuggestBox");
+  const ocrSuggestText = body.querySelector("#wfOcrSuggestText");
+  const useOcrAmtBtn = body.querySelector("#wfUseOcrAmtBtn");
+  const confirmBtn = body.querySelector("#wfConfirmBtn");
+
+  let latestOcrTotal = 0;
+
   const redrawQr = () => renderPromptPayQr(body.querySelector("#wfQrCanvas"), parseFloat(amtInput.value) || 0);
   setTimeout(redrawQr, 40);
-  amtInput.addEventListener("input", redrawQr);
-  body.querySelector("#wfCopyPpBtn").addEventListener("click", copyPromptPayId);
-  body.querySelector("#wfSlipInput").addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const statusEl = body.querySelector("#wfOcrStatus");
-    const imgEl = body.querySelector("#wfSlipPreview");
-    statusEl.classList.remove("hidden"); statusEl.textContent = "🗜️ กำลังย่อภาพ & สแกน OCR...";
-    const compressed = await compressSlipImage(file);
-    imgEl.src = compressed.dataUrl; imgEl.classList.remove("hidden");
-    const ocr = await scanSlipAmount(compressed.dataUrl);
-    if (ocr.amount) { amtInput.value = ocr.amount; redrawQr(); statusEl.textContent = `✅ อ่านยอดจากสลิปได้ ${formatBaht(ocr.amount)}`; }
-    else { statusEl.textContent = "✅ อัปโหลดสลิปเรียบร้อย"; }
-    try { uploadedSlipUrl = (await uploadSlipToImgBB(compressed.base64)).url; } catch (_) { uploadedSlipUrl = compressed.dataUrl; }
+
+  amtInput.addEventListener("focus", () => amtInput.select());
+  amtInput.addEventListener("input", () => {
+    userEditedAmount = true;
+    redrawQr();
   });
-  body.querySelector("#wfConfirmBtn").addEventListener("click", async () => {
-    const amount = parseFloat(amtInput.value);
+
+  useOcrAmtBtn.addEventListener("click", () => {
+    if (latestOcrTotal > 0) {
+      playMicroSound("tap");
+      amtInput.value = latestOcrTotal;
+      redrawQr();
+      showIsland(`ตั้งยอดเป็น ${formatBaht(latestOcrTotal)} ตามสลิปแล้ว`, "🔍");
+    }
+  });
+
+  const renderAttachedSlips = () => {
+    countBadgeEl.textContent = `${attachedSlips.length} สลิป`;
+    pickSlipBtn.textContent = attachedSlips.length > 0 ? `+ เพิ่มสลิปอีกใบ (แนบแล้ว ${attachedSlips.length} ใบ)` : "+ เลือกรูปสลิป (เลือกได้หลายใบ)";
+
+    const ocrAmounts = attachedSlips.map((s) => Number(s.ocrAmount) || 0).filter((v) => v > 0);
+    if (ocrAmounts.length > 0) {
+      latestOcrTotal = Math.round(ocrAmounts.reduce((a, b) => a + b, 0) * 100) / 100;
+      ocrSuggestText.textContent = ocrAmounts.length > 1
+        ? `🔍 รวมจาก ${ocrAmounts.length} สลิป: ${formatBaht(latestOcrTotal)}`
+        : `🔍 อ่านยอดจากสลิปได้: ${formatBaht(latestOcrTotal)}`;
+      ocrSuggestBox.classList.remove("hidden");
+      if (!userEditedAmount && attachedSlips.length === 1 && ocrAmounts.length === 1) {
+        amtInput.value = latestOcrTotal;
+        redrawQr();
+      }
+    } else {
+      ocrSuggestBox.classList.add("hidden");
+    }
+
+    slipListEl.innerHTML = attachedSlips.map((s, idx) => `
+      <div class="apple-sub rounded-xl p-2 flex items-center gap-2.5">
+        ${s.dataUrl
+          ? `<img src="${s.dataUrl}" alt="สลิป ${idx + 1}" class="w-12 h-12 rounded-lg object-cover flex-shrink-0 border" style="border-color: var(--card-border);" />`
+          : `<div class="w-12 h-12 rounded-lg apple-sub flex items-center justify-center text-base flex-shrink-0">🖼️</div>`}
+        <div class="min-w-0 flex-1">
+          <div class="text-xs font-bold t-main">สลิปที่ ${idx + 1}</div>
+          <div class="text-[10px] font-semibold ${s.uploadDone ? "t-success" : "t-accent"}">
+            ${s.uploadDone ? "✅ อัปโหลดพร้อมบันทึก" : "⏳ กำลังอัปโหลดรูป..."}
+            ${s.ocrAmount ? ` • OCR ${formatBaht(s.ocrAmount)}` : (!s.ocrDone ? " • สแกนยอด..." : "")}
+          </div>
+        </div>
+        <button type="button" data-wf-remove-slip="${s.id}" class="apple-sub w-7 h-7 rounded-lg text-xs font-bold t-danger flex-shrink-0">✕</button>
+      </div>`).join("");
+
+    slipListEl.querySelectorAll("[data-wf-remove-slip]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        playMicroSound("tap");
+        const sid = btn.getAttribute("data-wf-remove-slip");
+        const i = attachedSlips.findIndex((x) => x.id === sid);
+        if (i !== -1) attachedSlips.splice(i, 1);
+        renderAttachedSlips();
+      });
+    });
+  };
+
+  pickSlipBtn.addEventListener("click", () => {
+    playMicroSound("tap");
+    slipInput.value = "";
+    slipInput.click();
+  });
+
+  slipInput.addEventListener("change", (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    files.forEach((file) => {
+      const entry = startSlipFileUpload(file, { onUpdate: renderAttachedSlips, runOcr: true });
+      attachedSlips.push(entry);
+    });
+    renderAttachedSlips();
+  });
+
+  body.querySelector("#wfCopyPpBtn").addEventListener("click", copyPromptPayId);
+
+  confirmBtn.addEventListener("click", async () => {
+    if (isSaving) return;
+    const amount = Math.round((parseFloat(amtInput.value) || 0) * 100) / 100;
     if (!Number.isFinite(amount) || amount <= 0) return showIsland("กรุณากรอกยอดเงินให้ถูกต้อง", "⚠️");
-    const fp = buildSlipFingerprint({ amount, dateStr: getThaiTodayStr(), note: `fund_${member.id}_w${weekNum}` });
-    const existingHashes = state.monthData?.slipHashes || [];
-    if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) { playMicroSound("alert"); triggerHaptic([35, 45, 35]); return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫"); }
-    const fundDeposits = [...cleanList(state.monthData?.fundDeposits), { id: `fd_${Date.now()}`, memberId: member.id, amount, date: getThaiTodayStr(), note: `สมทบกองกลาง สัปดาห์ ${weekNum}`, purpose: "general", slipUrl: uploadedSlipUrl, url: uploadedSlipUrl }];
-    const stats = { ...(state.globalData?.stats || {}) };
-    const uStat = getMemberStats(member.id);
-    uStat.fastPay = (uStat.fastPay || 0) + 1;
-    if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
-    stats[member.id] = uStat;
-    playMicroSound("success"); spawnCelebration("confetti", 30); closeSheet();
-    showIsland(`${member.name} โอนเข้ากองกลาง +${formatBaht(amount)} แล้ว!`, "💎");
-    await Promise.all([updateMonthField(state.monthKey, { fundDeposits, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
+
+    isSaving = true;
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = attachedSlips.some((s) => !s.uploadDone)
+      ? "⏳ กำลังอัปโหลดสลิป..."
+      : "⏳ กำลังบันทึกยอด...";
+
+    try {
+      // Wait for ALL attached slips to finish uploading before saving!
+      await Promise.all(attachedSlips.map((s) => s.readyPromise));
+
+      const existingHashes = state.monthData?.slipHashes || [];
+      const newHashes = [];
+      for (const s of attachedSlips) {
+        if (!s.imageHash) continue;
+        const fp = buildSlipFingerprint({ imageHash: s.imageHash });
+        if (isDuplicateSlip(existingHashes, fp) || newHashes.includes(fp)) {
+          playMicroSound("alert");
+          triggerHaptic([35, 45, 35]);
+          isSaving = false;
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = "✅ ยืนยันโอนเข้ากองกลาง";
+          return showIsland("🚨 ตรวจพบรูปสลิปซ้ำกับที่เคยแนบในเดือนนี้!", "🚫");
+        }
+        newHashes.push(fp);
+      }
+
+      const todayStr = getThaiTodayStr();
+      const nowTime = getCurrentTimeStr();
+      const slipsPayload = attachedSlips
+        .filter((s) => s.url)
+        .map((s) => ({
+          url: s.url,
+          date: s.ocrDate || todayStr,
+          slipTime: s.ocrTime || nowTime,
+          amount: Number(s.ocrAmount) || 0
+        }));
+
+      const newDeposit = {
+        id: `fd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        memberId: member.id,
+        amount,
+        date: slipsPayload[0]?.date || todayStr,
+        slipTime: slipsPayload[0]?.slipTime || nowTime,
+        weekNum,
+        note: `สมทบกองกลาง สัปดาห์ ${weekNum}`,
+        purpose: "general",
+        slips: slipsPayload,
+        slipUrl: slipsPayload[0]?.url || "",
+        url: slipsPayload[0]?.url || ""
+      };
+
+      const saved = await appendFundDeposit(state.monthKey, newDeposit, newHashes);
+
+      // Update local state immediately so balance & slips reflect right away
+      if (state.monthData) {
+        state.monthData.fundDeposits = saved.fundDeposits;
+        renderAllViews();
+      }
+
+      const stats = { ...(state.globalData?.stats || {}) };
+      const uStat = getMemberStats(member.id);
+      uStat.fastPay = (uStat.fastPay || 0) + 1;
+      if (slipsPayload.length > 0) uStat.totalSlips = (uStat.totalSlips || 0) + slipsPayload.length;
+      stats[member.id] = uStat;
+      updateGlobalField({ stats }).catch(() => {});
+
+      playMicroSound("success");
+      spawnCelebration("confetti", 30);
+      closeSheet();
+      const slipNote = slipsPayload.length > 0 ? ` (${slipsPayload.length} สลิป)` : "";
+      showIsland(`${member.name} โอนเข้ากองกลาง +${formatBaht(amount)}${slipNote} แล้ว!`, "💎");
+    } catch (err) {
+      console.error("appendFundDeposit failed:", err);
+      isSaving = false;
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = "✅ ยืนยันโอนเข้ากองกลาง";
+      showIsland("บันทึกยอดเข้ากองกลางไม่สำเร็จ กรุณาลองใหม่", "⚠️");
+    }
+  });
+}
+
+function openMemberFundSlipsSheet(memberId, weekNum) {
+  playMicroSound("tap");
+  const member = getMemberById(memberId);
+  const df = computeDepositDrivenFund(state.monthData);
+  const st = df.getWeekStatus(member.id, weekNum);
+  const weekSlips = st.weekSlips || [];
+  const otherWeekSlips = (st.allSlips || []).filter((s) => s.weekNum !== weekNum);
+  const extraUploads = [];
+  let isSaving = false;
+
+  openSheet(
+    `🖼️ สลิปกองกลาง • ${member.name}`,
+    `<div class="space-y-3">
+      <!-- Current week slips -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-extrabold t-accent">📅 สลิปสัปดาห์ที่ ${weekNum} (${weekSlips.length} ใบ)</span>
+          <span class="text-[11px] font-bold ${st.isPaid ? "t-success" : "t-warning"}">${st.isPaid ? "✅ โอนครบแล้ว" : `ค้าง ${formatBaht(st.remainingForWeek)}`}</span>
+        </div>
+        ${weekSlips.length === 0
+          ? `<div class="apple-sub rounded-2xl p-3 text-center text-xs t-muted">
+              ยังไม่มีสลิปที่แนบในสัปดาห์ที่ ${weekNum}
+              ${st.isPaid ? `<div class="text-[10px] t-success mt-1">ยอดโอนสะสม ${formatBaht(st.deposited)} ครอบคลุมสัปดาห์นี้แล้ว</div>` : ""}
+            </div>`
+          : weekSlips.map((s, idx) => `
+              <div class="apple-sub rounded-2xl p-2.5 space-y-2">
+                <div class="flex items-center justify-between text-[11px]">
+                  <span class="font-bold t-main">สลิปที่ ${idx + 1} (สัปดาห์ที่ ${weekNum})</span>
+                  <span class="t-muted">${[s.date, s.slipTime].filter(Boolean).join(" ") || "-"}</span>
+                </div>
+                <img src="${s.url}" alt="สลิปสัปดาห์ที่ ${weekNum}" class="max-h-56 rounded-xl mx-auto object-contain" />
+                <a href="${s.url}" target="_blank" rel="noopener noreferrer" class="apple-sub block text-center py-1.5 rounded-xl text-[11px] font-bold t-accent">🔗 เปิดรูปขนาดเต็ม</a>
+              </div>`).join("")}
+      </div>
+
+      <!-- Add more slips section -->
+      <div class="apple-sub rounded-2xl p-3 space-y-2.5 border" style="border-color: var(--accent);">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-extrabold t-main">📎 แนบสลิปเพิ่ม (สัปดาห์ที่ ${weekNum})</span>
+          <span id="mfsNewCount" class="text-[10px] font-bold t-accent">0 ใบ</span>
+        </div>
+        <input id="mfsFileInput" type="file" accept="image/*" multiple class="hidden" />
+        <button id="mfsPickBtn" type="button" class="w-full apple-sub py-2 px-3 rounded-xl text-xs font-bold t-accent border border-dashed active:scale-95 transition" style="border-color: var(--accent);">+ เลือกรูปสลิปเพิ่ม (เลือกได้หลายใบ)</button>
+        <div id="mfsPreviewList" class="space-y-1.5"></div>
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <label class="flex items-center gap-1.5 text-[11px] font-bold t-main cursor-pointer">
+            <input id="mfsAddAmtCb" type="checkbox" class="w-4 h-4 accent-sky-400" ${!st.isPaid ? "checked" : ""} />
+            <span>บวกยอดโอนเพิ่มด้วย</span>
+          </label>
+          <input id="mfsExtraAmt" type="number" inputmode="decimal" step="0.01" min="0" value="${!st.isPaid ? st.remainingForWeek : 0}" placeholder="บาท" class="${!st.isPaid ? "" : "hidden"} w-24 apple-sub rounded-xl px-2 py-1 text-xs font-black t-accent text-right outline-none" />
+        </div>
+        <button id="mfsSaveBtn" type="button" class="btn-accent w-full py-2.5 rounded-xl text-xs font-bold">💾 บันทึกสลิปเพิ่ม</button>
+      </div>
+
+      <!-- Quick open full pay sheet -->
+      <button id="mfsOpenPaySheetBtn" type="button" class="apple-sub w-full py-2.5 rounded-2xl text-xs font-bold t-accent">💎 โอนเพิ่มเข้ากองกลาง (พร้อม PromptPay QR)</button>
+
+      <!-- Other weeks slips (clearly separated so Week 1 is never confused with current week) -->
+      ${otherWeekSlips.length > 0 ? `
+        <div class="pt-2 border-t space-y-2" style="border-color: var(--card-border);">
+          <div class="text-[11px] font-bold t-muted">📂 สลิปสัปดาห์อื่นในเดือนนี้ (${otherWeekSlips.length} ใบ)</div>
+          <div class="space-y-1.5">
+            ${otherWeekSlips.map((s) => `
+              <div class="apple-sub rounded-xl p-2 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <img src="${s.url}" alt="สลิป" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold t-main truncate">${s.weekNum ? `สัปดาห์ที่ ${s.weekNum}` : (s.note || "โอนเข้ากองกลาง")}</div>
+                    <div class="text-[10px] t-muted">${s.date || "-"}${s.amount > 0 ? ` • ${formatBaht(s.amount)}` : ""}</div>
+                  </div>
+                </div>
+                <button type="button" data-mfs-view-other="${s.url}" data-mfs-view-title="${member.name} • ${s.weekNum ? `สัปดาห์ที่ ${s.weekNum}` : "กองกลาง"}" class="apple-sub px-2.5 py-1.5 rounded-lg text-[10px] font-bold t-accent flex-shrink-0">ดูสลิป</button>
+              </div>`).join("")}
+          </div>
+        </div>` : ""}
+    </div>`,
+    `สัปดาห์ที่ ${weekNum} • โอนสะสมเดือนนี้ ${formatBaht(st.deposited)}`
+  );
+
+  const body = document.getElementById("sheetBody");
+  const fileInput = body.querySelector("#mfsFileInput");
+  const pickBtn = body.querySelector("#mfsPickBtn");
+  const previewList = body.querySelector("#mfsPreviewList");
+  const countEl = body.querySelector("#mfsNewCount");
+  const addAmtCb = body.querySelector("#mfsAddAmtCb");
+  const extraAmtInput = body.querySelector("#mfsExtraAmt");
+  const saveBtn = body.querySelector("#mfsSaveBtn");
+
+  const renderExtras = () => {
+    countEl.textContent = `${extraUploads.length} ใบ`;
+    previewList.innerHTML = extraUploads.map((s, idx) => `
+      <div class="apple-sub rounded-xl p-2 flex items-center gap-2">
+        ${s.dataUrl ? `<img src="${s.dataUrl}" alt="สลิปเพิ่ม ${idx + 1}" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" />` : `<div class="w-10 h-10 rounded-lg apple-sub flex items-center justify-center">🖼️</div>`}
+        <div class="min-w-0 flex-1">
+          <div class="text-[11px] font-bold t-main">สลิปใหม่ #${idx + 1}</div>
+          <div class="text-[10px] ${s.uploadDone ? "t-success" : "t-accent"}">${s.uploadDone ? "✅ พร้อมบันทึก" : "⏳ กำลังอัปโหลด..."}${s.ocrAmount ? ` • ${formatBaht(s.ocrAmount)}` : ""}</div>
+        </div>
+        <button type="button" data-mfs-del="${s.id}" class="apple-sub w-7 h-7 rounded-lg text-xs font-bold t-danger">✕</button>
+      </div>`).join("");
+
+    previewList.querySelectorAll("[data-mfs-del]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        playMicroSound("tap");
+        const i = extraUploads.findIndex((x) => x.id === btn.getAttribute("data-mfs-del"));
+        if (i !== -1) extraUploads.splice(i, 1);
+        renderExtras();
+      });
+    });
+  };
+
+  addAmtCb.addEventListener("change", () => {
+    extraAmtInput.classList.toggle("hidden", !addAmtCb.checked);
+    if (addAmtCb.checked && !(parseFloat(extraAmtInput.value) > 0)) {
+      extraAmtInput.value = df.rate;
+    }
+  });
+  extraAmtInput.addEventListener("focus", () => extraAmtInput.select());
+
+  pickBtn.addEventListener("click", () => {
+    playMicroSound("tap");
+    fileInput.value = "";
+    fileInput.click();
+  });
+
+  fileInput.addEventListener("change", (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    files.forEach((file) => {
+      const entry = startSlipFileUpload(file, { onUpdate: renderExtras, runOcr: true });
+      extraUploads.push(entry);
+    });
+    renderExtras();
+  });
+
+  body.querySelector("#mfsOpenPaySheetBtn")?.addEventListener("click", () => {
+    openWeeklyFundPaySheet(member.id, weekNum, st.isPaid ? df.rate : st.remainingForWeek);
+  });
+
+  body.querySelectorAll("[data-mfs-view-other]").forEach((btn) => {
+    btn.addEventListener("click", () => openSlipViewer(btn.getAttribute("data-mfs-view-other"), btn.getAttribute("data-mfs-view-title")));
+  });
+
+  saveBtn.addEventListener("click", async () => {
+    if (isSaving) return;
+    const extraAmt = addAmtCb.checked ? Math.max(0, Math.round((parseFloat(extraAmtInput.value) || 0) * 100) / 100) : 0;
+    if (extraUploads.length === 0 && extraAmt <= 0) {
+      return showIsland("กรุณาเลือกรูปสลิปอย่างน้อย 1 ใบก่อนบันทึก", "⚠️");
+    }
+
+    isSaving = true;
+    saveBtn.disabled = true;
+    saveBtn.textContent = "⏳ กำลังอัปโหลดและบันทึก...";
+
+    try {
+      await Promise.all(extraUploads.map((s) => s.readyPromise));
+
+      const existingHashes = state.monthData?.slipHashes || [];
+      const newHashes = [];
+      for (const s of extraUploads) {
+        if (!s.imageHash) continue;
+        const fp = buildSlipFingerprint({ imageHash: s.imageHash });
+        if (isDuplicateSlip(existingHashes, fp) || newHashes.includes(fp)) {
+          playMicroSound("alert");
+          isSaving = false;
+          saveBtn.disabled = false;
+          saveBtn.textContent = "💾 บันทึกสลิปเพิ่ม";
+          return showIsland("🚨 ตรวจพบรูปสลิปซ้ำกับที่เคยแนบในเดือนนี้!", "🚫");
+        }
+        newHashes.push(fp);
+      }
+
+      const todayStr = getThaiTodayStr();
+      const nowTime = getCurrentTimeStr();
+      const slipsPayload = extraUploads
+        .filter((s) => s.url)
+        .map((s) => ({
+          url: s.url,
+          date: s.ocrDate || todayStr,
+          slipTime: s.ocrTime || nowTime,
+          amount: Number(s.ocrAmount) || 0
+        }));
+
+      const saved = await addSlipsToFundDeposit(state.monthKey, {
+        memberId: member.id,
+        weekNum,
+        extraSlips: slipsPayload,
+        extraAmount: extraAmt,
+        date: slipsPayload[0]?.date || todayStr,
+        newSlipHashes: newHashes
+      });
+
+      if (state.monthData) {
+        state.monthData.fundDeposits = saved.fundDeposits;
+        renderAllViews();
+      }
+
+      if (slipsPayload.length > 0) {
+        const stats = { ...(state.globalData?.stats || {}) };
+        const uStat = getMemberStats(member.id);
+        uStat.totalSlips = (uStat.totalSlips || 0) + slipsPayload.length;
+        if (extraAmt > 0) uStat.fastPay = (uStat.fastPay || 0) + 1;
+        stats[member.id] = uStat;
+        updateGlobalField({ stats }).catch(() => {});
+      }
+
+      playMicroSound("success");
+      spawnCelebration("confetti", 24);
+      closeSheet();
+      const msg = extraAmt > 0
+        ? `เพิ่มยอด +${formatBaht(extraAmt)} และแนบสลิป ${slipsPayload.length} ใบแล้ว!`
+        : `แนบสลิปเพิ่ม ${slipsPayload.length} ใบ (สัปดาห์ที่ ${weekNum}) แล้ว!`;
+      showIsland(msg, "🖼️");
+    } catch (err) {
+      console.error("addSlipsToFundDeposit failed:", err);
+      isSaving = false;
+      saveBtn.disabled = false;
+      saveBtn.textContent = "💾 บันทึกสลิปเพิ่ม";
+      showIsland("บันทึกสลิปไม่สำเร็จ กรุณาลองใหม่", "⚠️");
+    }
   });
 }
 

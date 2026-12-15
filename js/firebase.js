@@ -196,33 +196,35 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     }
   });
 
-  const billSlips = Array.isArray(newNode?.billSlips) && newNode.billSlips.length > 0
-    ? newNode.billSlips
-    : legacyBillSlips;
+  const toList = (val) => {
+    if (Array.isArray(val)) return val.filter(Boolean);
+    if (val && typeof val === "object") {
+      return Object.entries(val)
+        .map(([k, v]) => (v && typeof v === "object" ? { id: v.id || k, ...v } : null))
+        .filter(Boolean);
+    }
+    return [];
+  };
 
-  // 3) ยอดโอนเข้ากองกลางจริง (fundDeposits)
+  const billSlipsNew = toList(newNode?.billSlips);
+  const billSlips = billSlipsNew.length > 0 ? billSlipsNew : legacyBillSlips;
+
+  // 3) ยอดโอนเข้ากองกลางจริง (fundDeposits — รองรับทั้ง Array/Object และหลายสลิปต่อรายการ)
   const legacyDeposits = Object.entries(legacyBill?.fundDeposits || {})
-    .map(([id, dep]) => ({
-      id,
-      memberId: dep.memberId || findMemberIdByName(dep.note || ""),
-      amount: Number(dep.amount) || 0,
-      date: dep.date || "",
-      slipTime: dep.slipTime || "",
-      note: dep.note || "โอนเข้ากองกลาง",
-      purpose: dep.purpose || "general",
-      url: dep.url || ""
-    }))
-    .filter((d) => d.amount > 0);
+    .map(([id, dep]) => normalizeFundDepositItem(dep, id))
+    .filter((d) => !d._empty && d.amount > 0);
 
-  const fundDeposits = Array.isArray(newNode?.fundDeposits) && newNode.fundDeposits.length > 0
-    ? newNode.fundDeposits
+  const newDepositsRaw = toList(newNode?.fundDeposits);
+  const hasNewDeposits = newDepositsRaw.length > 0;
+  const fundDeposits = hasNewDeposits
+    ? newDepositsRaw.map((d, i) => normalizeFundDepositItem(d, d.id || `fd_${i}`))
     : legacyDeposits;
 
   const weeklyTargetPerPerson = Number(newNode?.weeklyTargetPerPerson) || 150;
   const weeklyFund = structuredClone(base.weeklyFund);
   const depositSumByMember = {};
   fundDeposits.forEach((d) => {
-    if (d.purpose === "settle") return;
+    if (d._empty || d.purpose === "settle") return;
     depositSumByMember[d.memberId] = (depositSumByMember[d.memberId] || 0) + (Number(d.amount) || 0);
   });
   MEMBERS.forEach((m) => {
@@ -244,9 +246,8 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     slipUrl: exp.url || "",
     splitWith: MEMBERS.map((m) => m.id)
   }));
-  const advances = Array.isArray(newNode?.advances) && newNode.advances.length > 0
-    ? newNode.advances
-    : legacyAdvances;
+  const newAdvances = toList(newNode?.advances);
+  const advances = newAdvances.length > 0 ? newAdvances : legacyAdvances;
 
   // 5) รายการโอนคืน (fundReimbursements)
   const legacySettlements = Object.entries(legacyBill?.fundReimbursements || {}).map(([id, r]) => ({
@@ -259,9 +260,8 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     note: r.note || "โอนคืนยอดสำรองจ่าย",
     slipUrl: r.url || ""
   }));
-  const settlements = Array.isArray(newNode?.settlements) && newNode.settlements.length > 0
-    ? newNode.settlements
-    : legacySettlements;
+  const newSettlements = toList(newNode?.settlements);
+  const settlements = newSettlements.length > 0 ? newSettlements : legacySettlements;
 
   // 6) ค่าน้ำมันรายสัปดาห์
   const legacyFuelRounds = {};
@@ -317,7 +317,7 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     weeklyTargetPerPerson,
     weeklyFund,
     fundDeposits,
-    fundWithdrawals: Array.isArray(newNode?.fundWithdrawals) ? newNode.fundWithdrawals : [],
+    fundWithdrawals: toList(newNode?.fundWithdrawals),
     internetRollover: newNode?.internetRollover || {
       enabled: false,
       prevAmount: 0,
@@ -334,7 +334,70 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     fuelRounds,
     advances,
     settlements,
-    slipHashes: Array.isArray(newNode?.slipHashes) ? newNode.slipHashes : []
+    slipHashes: Array.isArray(newNode?.slipHashes)
+      ? newNode.slipHashes
+      : (newNode?.slipHashes && typeof newNode.slipHashes === "object" ? Object.values(newNode.slipHashes) : [])
+  };
+}
+
+function normalizeFundDepositItem(dep = {}, fallbackId = "") {
+  if (!dep || typeof dep !== "object") {
+    return { id: fallbackId || "_empty", amount: 0, _empty: true };
+  }
+  if (dep._empty) {
+    return { id: dep.id || "_empty", amount: 0, _empty: true };
+  }
+  const directWk = Number(dep.weekNum);
+  const noteMatch = String(dep.note || "").match(/สัปดาห์\s*(?:ที่\s*)?([1-4])/);
+  const weekNum = Number.isInteger(directWk) && directWk >= 1 && directWk <= 4
+    ? directWk
+    : (noteMatch ? Number(noteMatch[1]) : null);
+
+  const rawSlips = Array.isArray(dep.slips)
+    ? dep.slips
+    : (dep.slips && typeof dep.slips === "object" ? Object.values(dep.slips) : []);
+
+  const slips = [];
+  const seenUrls = new Set();
+  rawSlips.forEach((s) => {
+    const u = typeof s === "string" ? s : (s?.url || s?.slipUrl || "");
+    if (!u || seenUrls.has(u)) return;
+    seenUrls.add(u);
+    slips.push({
+      url: u,
+      date: (typeof s === "object" && s?.date) || dep.date || "",
+      slipTime: (typeof s === "object" && s?.slipTime) || dep.slipTime || "",
+      amount: (typeof s === "object" && Number(s?.amount)) || 0
+    });
+  });
+
+  const singleUrl = dep.slipUrl || dep.url || "";
+  if (singleUrl && !seenUrls.has(singleUrl)) {
+    slips.unshift({
+      url: singleUrl,
+      date: dep.date || "",
+      slipTime: dep.slipTime || "",
+      amount: Number(dep.amount) || 0
+    });
+  }
+
+  const primaryUrl = slips[0]?.url || "";
+  const validMemberId = MEMBERS.some((m) => m.id === dep.memberId)
+    ? dep.memberId
+    : findMemberIdByName(dep.note || dep.memberName || "");
+
+  return {
+    id: dep.id || fallbackId || `fd_${Date.now()}`,
+    memberId: validMemberId,
+    amount: Number(dep.amount) || 0,
+    date: dep.date || "",
+    slipTime: dep.slipTime || "",
+    note: dep.note || (weekNum ? `สมทบกองกลาง สัปดาห์ ${weekNum}` : "โอนเข้ากองกลาง"),
+    purpose: dep.purpose || "general",
+    weekNum,
+    slips,
+    slipUrl: primaryUrl,
+    url: primaryUrl
   };
 }
 
@@ -388,6 +451,100 @@ export async function subscribeHouseGlobal(onChange) {
 
 export async function updateMonthField(monthKey, partialData) {
   await update(ref(db, `house_months/${monthKey}`), partialData);
+}
+
+async function readFreshFundDeposits(monthKey) {
+  const [newSnap, legacySnap] = await Promise.all([
+    get(ref(db, `house_months/${monthKey}`)),
+    get(ref(db, `bills/${monthKey}/fundDeposits`))
+  ]);
+  const newNode = newSnap.exists() ? newSnap.val() : {};
+  const rawNew = Array.isArray(newNode?.fundDeposits)
+    ? newNode.fundDeposits
+    : (newNode?.fundDeposits && typeof newNode.fundDeposits === "object" ? Object.values(newNode.fundDeposits) : []);
+
+  let deposits = [];
+  if (rawNew.length > 0) {
+    deposits = rawNew
+      .map((d, i) => normalizeFundDepositItem(d, d?.id || `fd_${i}`))
+      .filter((d) => !d._empty && (d.amount > 0 || (d.slips && d.slips.length > 0)));
+  } else if (legacySnap.exists()) {
+    deposits = Object.entries(legacySnap.val() || {})
+      .map(([id, dep]) => normalizeFundDepositItem(dep, id))
+      .filter((d) => !d._empty && (d.amount > 0 || (d.slips && d.slips.length > 0)));
+  }
+
+  const slipHashes = Array.isArray(newNode?.slipHashes)
+    ? newNode.slipHashes
+    : (newNode?.slipHashes && typeof newNode.slipHashes === "object" ? Object.values(newNode.slipHashes) : []);
+
+  return { deposits, slipHashes };
+}
+
+export async function appendFundDeposit(monthKey, rawDeposit, newSlipHashes = []) {
+  const { deposits, slipHashes } = await readFreshFundDeposits(monthKey);
+  const normalized = normalizeFundDepositItem(rawDeposit, rawDeposit?.id || `fd_${Date.now()}`);
+  const nextDeposits = [...deposits.filter((d) => d.id !== normalized.id), normalized];
+  const mergedHashes = Array.from(new Set([...slipHashes, ...(newSlipHashes || []).filter(Boolean)]));
+  await update(ref(db, `house_months/${monthKey}`), {
+    fundDeposits: nextDeposits,
+    slipHashes: mergedHashes
+  });
+  return { fundDeposits: nextDeposits, deposit: normalized };
+}
+
+export async function addSlipsToFundDeposit(monthKey, { memberId, weekNum, depositId = "", extraSlips = [], extraAmount = 0, date = "", newSlipHashes = [] }) {
+  const { deposits, slipHashes } = await readFreshFundDeposits(monthKey);
+  const cleanExtraSlips = (Array.isArray(extraSlips) ? extraSlips : [])
+    .map((s) => (typeof s === "string" ? { url: s, date, slipTime: "", amount: 0 } : s))
+    .filter((s) => s && s.url);
+
+  const nextDeposits = deposits.map((d) => ({ ...d, slips: [...(d.slips || [])] }));
+  let targetIdx = depositId ? nextDeposits.findIndex((d) => d.id === depositId) : -1;
+  if (targetIdx === -1 && extraAmount <= 0) {
+    // Prefer attaching to existing deposit of same member & weekNum
+    for (let i = nextDeposits.length - 1; i >= 0; i--) {
+      if (nextDeposits[i].memberId === memberId && nextDeposits[i].weekNum === weekNum && nextDeposits[i].purpose !== "settle") {
+        targetIdx = i;
+        break;
+      }
+    }
+  }
+
+  if (targetIdx !== -1 && extraAmount <= 0) {
+    const target = nextDeposits[targetIdx];
+    const existingUrls = new Set((target.slips || []).map((s) => s.url));
+    cleanExtraSlips.forEach((s) => {
+      if (!existingUrls.has(s.url)) {
+        target.slips.push(s);
+        existingUrls.add(s.url);
+      }
+    });
+    target.slipUrl = target.slips[0]?.url || "";
+    target.url = target.slipUrl;
+    nextDeposits[targetIdx] = normalizeFundDepositItem(target, target.id);
+  } else {
+    const created = normalizeFundDepositItem({
+      id: `fd_${Date.now()}`,
+      memberId,
+      amount: Math.max(0, Number(extraAmount) || 0),
+      date: date || "",
+      weekNum,
+      note: `สมทบกองกลาง สัปดาห์ ${weekNum}`,
+      purpose: "general",
+      slips: cleanExtraSlips,
+      slipUrl: cleanExtraSlips[0]?.url || "",
+      url: cleanExtraSlips[0]?.url || ""
+    });
+    nextDeposits.push(created);
+  }
+
+  const mergedHashes = Array.from(new Set([...slipHashes, ...(newSlipHashes || []).filter(Boolean)]));
+  await update(ref(db, `house_months/${monthKey}`), {
+    fundDeposits: nextDeposits,
+    slipHashes: mergedHashes
+  });
+  return { fundDeposits: nextDeposits };
 }
 
 export async function saveElectricConfig(monthKey, rawConfig) {

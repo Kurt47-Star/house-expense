@@ -142,9 +142,26 @@ export async function scanSlipAmount(dataUrl, onProgress = null) {
 export const scanSlipDetails = scanSlipAmount;
 
 // ==========================================================================
-// 3. DUPLICATE SLIP FINGERPRINT
+// 3. DUPLICATE SLIP FINGERPRINT (CONTENT HASH + METADATA)
 // ==========================================================================
-export function buildSlipFingerprint({ amount, dateStr = "", timeStr = "", note = "" }) {
+export function computeImageHash(base64 = "") {
+  const str = String(base64 || "");
+  if (!str) return "";
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  const step = Math.max(1, Math.floor(str.length / 4096));
+  for (let i = 0; i < str.length; i += step) {
+    const ch = str.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i & 255);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `img_${(h1 >>> 0).toString(16)}_${(h2 >>> 0).toString(16)}_${str.length}`;
+}
+
+export function buildSlipFingerprint({ amount, dateStr = "", timeStr = "", note = "", imageHash = "" }) {
+  if (imageHash) return `fp_${imageHash}`;
   const a = Number(amount || 0).toFixed(2);
   const d = String(dateStr).trim();
   const t = String(timeStr).trim();
@@ -153,7 +170,7 @@ export function buildSlipFingerprint({ amount, dateStr = "", timeStr = "", note 
 }
 
 export function isDuplicateSlip(existingHashes = [], fp = "") {
-  return Array.isArray(existingHashes) && existingHashes.includes(fp);
+  return Array.isArray(existingHashes) && Boolean(fp) && existingHashes.includes(fp);
 }
 
 // ==========================================================================
