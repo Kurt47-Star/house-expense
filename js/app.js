@@ -53,6 +53,20 @@ import {
   setSoundEnabled,
   isSoundEnabled
 } from "./fx-canvas.js";
+import {
+  animateSpringSheetOpen,
+  animateSpringSheetClose,
+  initSpringSheetGestures,
+  animateSplitPill,
+  prepareSendMorphButton,
+  setSendMorphLabel,
+  runSendMorph,
+  updateBadgePop,
+  initDraggableTabBar,
+  animateListCascade,
+  animateListTrimCollapse,
+  spotlightActionTarget
+} from "./motion.js";
 
 // ==========================================================================
 // 1. CATEGORIES, THEME CATALOG & RARITY LOCKS
@@ -295,7 +309,9 @@ const state = {
   globalData: null,
   fundTab: "weekly",
   activeFundWeek: initialWeek,
+  prevFundWeek: initialWeek,
   activeFuelWeek: initialWeek,
+  prevFuelWeek: initialWeek,
   billsExpanded: false,
   showAllRoutines: false,
   homeFundExpanded: false,
@@ -610,7 +626,8 @@ function updateCardPointer(card, clientX, clientY) {
 }
 
 document.addEventListener("pointermove", (e) => {
-  const card = e.target.closest(".glass-card, .hero-card");
+  const rawCard = e.target.closest(".glass-card, .hero-card");
+  const card = rawCard && rawCard.id !== "sheetPanel" ? rawCard : null;
   if (activePointerCard && activePointerCard !== card) {
     activePointerCard.classList.remove("is-pointer-active");
     activePointerCard.style.transform = "";
@@ -647,17 +664,29 @@ function showIsland(text, icon = "✨") {
 
 function openSheet(title, htmlContent, subtitle = "") {
   const backdrop = document.getElementById("sheetBackdrop");
+  const panel = document.getElementById("sheetPanel");
+  const wasOpen = Boolean(backdrop && !backdrop.classList.contains("hidden") && !backdrop.classList.contains("sheet-closing"));
   document.getElementById("sheetTitle").textContent = title;
   const subEl = document.getElementById("sheetSubtitle");
   if (subtitle) { subEl.textContent = subtitle; subEl.classList.remove("hidden"); }
   else { subEl.classList.add("hidden"); }
-  document.getElementById("sheetBody").innerHTML = htmlContent;
-  backdrop.classList.remove("hidden");
+  const bodyEl = document.getElementById("sheetBody");
+  bodyEl.innerHTML = htmlContent;
+  bodyEl.scrollTop = 0;
+  if (wasOpen) {
+    backdrop.classList.remove("hidden", "sheet-closing");
+    backdrop.classList.add("sheet-open");
+    if (panel) panel.style.transform = "translateY(0px)";
+  } else {
+    animateSpringSheetOpen(backdrop, panel);
+  }
   syncCardEffects();
 }
 
 function closeSheet() {
-  document.getElementById("sheetBackdrop")?.classList.add("hidden");
+  const backdrop = document.getElementById("sheetBackdrop");
+  const panel = document.getElementById("sheetPanel");
+  animateSpringSheetClose(backdrop, panel);
 }
 
 function escapeHtml(str = "") {
@@ -1195,7 +1224,7 @@ function describeTransactionForDelete(type, txId) {
   return { title, summary, details, impactText };
 }
 
-async function deleteTransaction(type, txId, { onDeleted = null } = {}) {
+async function deleteTransaction(type, txId, { onDeleted = null, rowEl = null } = {}) {
   if (!state.monthData || !txId) return false;
   const info = describeTransactionForDelete(type, txId);
   const ok = await confirmActionDialog({
@@ -1210,6 +1239,11 @@ async function deleteTransaction(type, txId, { onDeleted = null } = {}) {
   if (!ok) return false;
 
   try {
+    if (rowEl) {
+      playMicroSound("tap");
+      await animateListTrimCollapse(rowEl);
+    }
+
     const placeholder = [{ id: "_empty", amount: 0, _empty: true }];
     if (type === "deposit") {
       const res = await deleteFundDeposit(state.monthKey, txId);
@@ -1247,12 +1281,13 @@ async function deleteTransaction(type, txId, { onDeleted = null } = {}) {
     return true;
   } catch (err) {
     console.error("deleteTransaction failed:", err);
+    renderAllViews();
     showIsland("ลบรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง", "⚠️");
     return false;
   }
 }
 
-async function deleteSlipFromTransaction(type, txId, slipUrl, { slipLabel = "", onDeleted = null } = {}) {
+async function deleteSlipFromTransaction(type, txId, slipUrl, { slipLabel = "", onDeleted = null, rowEl = null } = {}) {
   if (!state.monthData || !txId || !slipUrl) return false;
 
   const details = [];
@@ -1306,6 +1341,11 @@ async function deleteSlipFromTransaction(type, txId, slipUrl, { slipLabel = "", 
   if (!ok) return false;
 
   try {
+    if (rowEl) {
+      playMicroSound("tap");
+      await animateListTrimCollapse(rowEl);
+    }
+
     if (type === "deposit") {
       const res = await removeSlipFromFundDeposit(state.monthKey, { depositId: txId, slipUrl });
       state.monthData.fundDeposits = res.fundDeposits;
@@ -1337,6 +1377,7 @@ async function deleteSlipFromTransaction(type, txId, slipUrl, { slipLabel = "", 
     return true;
   } catch (err) {
     console.error("deleteSlipFromTransaction failed:", err);
+    renderAllViews();
     showIsland("ลบรูปสลิปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง", "⚠️");
     return false;
   }
@@ -1353,7 +1394,95 @@ function renderAllViews() {
   renderFuelTab();
   renderBankTab();
   renderMoreTab();
+  renderDockBadges();
   syncCardEffects();
+}
+
+function setSubtabActionDot(btnId, baseLabel, count) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  btn.innerHTML = count > 0
+    ? `${baseLabel}<span class="action-subtab-dot">!</span>`
+    : baseLabel;
+}
+
+function renderDockBadges() {
+  const meId = state.currentUserId;
+  const curWk = getDefaultWeekForMonth(state.monthKey);
+
+  // 1) Home badge: undone house routines owned by current user
+  const routines = state.globalData?.routines || [];
+  const orderedRoutines = getOrderedRoutines(routines);
+  const myPendingDuties = orderedRoutines.filter((r) => !r.doneThisWeek && r.currentMember?.id === meId).length;
+
+  // 2) Bills badge: unpaid bill categories for current user
+  let myUnpaidBills = 0;
+  if (state.monthData) {
+    const billsSummary = calculateBillsSummary(state.monthData);
+    const myBillRow = billsSummary.memberStatus?.find((x) => x.member.id === meId);
+    if (myBillRow) {
+      myUnpaidBills = BILL_CATEGORIES.filter(
+        (cat) => (Number(myBillRow.categoryShares?.[cat.key]) || 0) > 0 && !myBillRow.categories?.[cat.key]
+      ).length;
+    }
+  }
+
+  // 3) Fund badge: unpaid weekly shared fund for current user up to current week + owed settlements
+  let myFundWeeklyCount = 0;
+  let mySettleOwedCount = 0;
+  if (state.monthData) {
+    const df = computeDepositDrivenFund(state.monthData);
+    const myFundStatus = df.getWeekStatus(meId, curWk);
+    if (!myFundStatus.isPaid) {
+      myFundWeeklyCount = Math.max(1, myFundStatus.unpaidWeeksCount || 1);
+    }
+    const cleanMonthForSettle = {
+      ...state.monthData,
+      advances: cleanList(state.monthData.advances),
+      settlements: cleanList(state.monthData.settlements)
+    };
+    const settle = calculateSettlementPlan(cleanMonthForSettle);
+    mySettleOwedCount = settle.transfers.filter((t) => t.from?.id === meId).length;
+  }
+  const myFundActions = myFundWeeklyCount + mySettleOwedCount;
+
+  // 4) Fuel badge: unpaid active fuel rounds for current user
+  let myUnpaidFuel = 0;
+  if (state.monthData) {
+    for (let w = 1; w <= 4; w++) {
+      const fl = getFuelRoundInfo(state.monthData, w);
+      if (fl.totalAmount > 0 && !fl.completed && !fl.paidMembers?.[meId]?.paid) {
+        myUnpaidFuel += 1;
+      }
+    }
+  }
+
+  updateBadgePop(document.getElementById("dockBadge-home"), myPendingDuties);
+  updateBadgePop(document.getElementById("dockBadge-bills"), myUnpaidBills);
+  updateBadgePop(document.getElementById("dockBadge-fund"), myFundActions);
+  updateBadgePop(document.getElementById("dockBadge-fuel"), myUnpaidFuel);
+  updateBadgePop(document.getElementById("dockBadge-bank"), 0);
+  updateBadgePop(document.getElementById("dockBadge-more"), 0);
+
+  // Clean in-page '!' indicators paired with dock badges
+  const payBillBtn = document.getElementById("openPaySheetBtn");
+  if (payBillBtn) {
+    payBillBtn.classList.toggle("action-target-btn", myUnpaidBills > 0);
+    let pin = payBillBtn.querySelector(".action-pin-badge");
+    if (myUnpaidBills > 0) {
+      if (!pin) {
+        pin = document.createElement("span");
+        pin.className = "action-pin-badge";
+        payBillBtn.appendChild(pin);
+      }
+      pin.textContent = "!";
+    } else if (pin) {
+      pin.remove();
+    }
+  }
+
+  setSubtabActionDot("fundTab-weekly", "รายสัปดาห์", myFundWeeklyCount);
+  setSubtabActionDot("fundTab-settle", "เคลียร์ยอด", mySettleOwedCount);
 }
 
 function renderDateAndMonth() {
@@ -1377,53 +1506,81 @@ function renderHomeTab() {
   if (ordered.length === 0) {
     box.innerHTML = `<div class="apple-sub rounded-2xl p-3 text-center text-xs t-muted">ยังไม่มีเวรประจำบ้าน</div>`;
   } else {
-    const primary = ordered[0];
-    const isMine = primary.currentMember.id === state.currentUserId;
-    const dayTag = primary.doneThisWeek
-      ? "เสร็จแล้ว"
-      : primary.isToday
-      ? `วันนี้`
-      : `${DAY_NAMES_TH[primary.dayOfWeek]} (อีก ${primary.daysUntil} วัน)`;
-    const nextText = primary.nextQueue.map((m) => m.name).join(" ➔ ");
+    // Always surface any undone routine owned by current user directly (so Home badge matches visible action!)
+    const myUndone = ordered.filter((r) => !r.doneThisWeek && r.currentMember.id === state.currentUserId);
+    const featured = myUndone.length > 0 ? myUndone : [ordered[0]];
+    const featuredIds = new Set(featured.map((r) => r.id));
+    const others = ordered.filter((r) => !featuredIds.has(r.id));
 
-    box.innerHTML = `
-      <div class="apple-sub rounded-2xl p-3 space-y-2 border ${isMine && !primary.doneThisWeek ? "my-card-highlight" : ""}">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <span class="w-10 h-10 rounded-2xl flex items-center justify-center text-xl flex-shrink-0" style="background: var(--accent-soft);">${primary.icon || "📌"}</span>
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5">
-                <span class="text-sm font-extrabold t-main truncate ${primary.doneThisWeek ? "line-through opacity-60" : ""}">${primary.title}</span>
-                <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full flex-shrink-0" style="background: var(--accent-soft); color: var(--accent);">${dayTag}</span>
-              </div>
-              <div class="text-[11px] font-bold mt-0.5 ${isMine && !primary.doneThisWeek ? "t-warning" : "t-muted"}">
-                ${primary.doneThisWeek
-                  ? `✅ ${primary.currentMember.emoji} ${primary.currentMember.name} ทำเสร็จแล้ว`
-                  : isMine
-                  ? `🔥 เวรของคุณ (${primary.currentMember.emoji} ${primary.currentMember.name})`
-                  : `${primary.currentMember.emoji} ${primary.currentMember.name} • ถัดไป ${nextText || "-"}`}
+    const renderFeaturedRoutineCard = (r) => {
+      const isMine = r.currentMember.id === state.currentUserId;
+      const dayTag = r.doneThisWeek
+        ? "เสร็จแล้ว"
+        : r.isToday
+        ? "วันนี้"
+        : `${DAY_NAMES_TH[r.dayOfWeek]} (อีก ${r.daysUntil} วัน)`;
+      const nextText = r.nextQueue.map((m) => m.name).join(" ➔ ");
+
+      let actionHtml = "";
+      if (!r.doneThisWeek) {
+        actionHtml = isMine
+          ? `<div class="relative flex-shrink-0"><button data-complete-routine="${r.id}" type="button" class="btn-accent action-target-btn px-3 py-2 rounded-xl text-xs font-bold flex-shrink-0">ทำเลย ✓</button><span class="action-pin-badge">!</span></div>`
+          : `<span class="apple-sub px-2.5 py-1.5 rounded-xl text-[10px] font-bold t-muted flex-shrink-0">🔒 คิว ${r.currentMember.name}</span>`;
+      } else {
+        actionHtml = `<button data-next-queue="${r.id}" type="button" class="apple-sub px-2.5 py-2 rounded-xl text-[11px] font-bold t-accent flex-shrink-0">⏭️ วนคิว</button>`;
+      }
+
+      return `
+        <div class="apple-sub rounded-2xl p-3 space-y-2 border ${isMine && !r.doneThisWeek ? "my-card-highlight action-target-card" : ""}">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-10 h-10 rounded-2xl flex items-center justify-center text-xl flex-shrink-0" style="background: var(--accent-soft);">${r.icon || "📌"}</span>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-sm font-extrabold t-main truncate ${r.doneThisWeek ? "line-through opacity-60" : ""}">${r.title}</span>
+                  <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full flex-shrink-0" style="background: var(--accent-soft); color: var(--accent);">${dayTag}</span>
+                </div>
+                <div class="text-[11px] font-bold mt-0.5 ${isMine && !r.doneThisWeek ? "t-warning" : "t-muted"}">
+                  ${r.doneThisWeek
+                    ? `✅ ${r.currentMember.emoji} ${r.currentMember.name} ทำเสร็จแล้ว`
+                    : isMine
+                    ? `🔥 เวรของคุณ (${r.currentMember.emoji} ${r.currentMember.name})`
+                    : `${r.currentMember.emoji} ${r.currentMember.name} • ถัดไป ${nextText || "-"}`}
+                </div>
               </div>
             </div>
+            ${actionHtml}
           </div>
-          ${!primary.doneThisWeek
-            ? `<button data-complete-routine="${primary.id}" type="button" class="btn-accent px-3 py-2 rounded-xl text-xs font-bold flex-shrink-0">ทำเลย ✓</button>`
-            : `<button data-next-queue="${primary.id}" type="button" class="apple-sub px-2.5 py-2 rounded-xl text-[11px] font-bold t-accent flex-shrink-0">⏭️ วนคิว</button>`}
-        </div>
-      </div>
-      ${ordered.length > 1
-        ? `<button id="toggleOtherRoutinesBtn" type="button" class="w-full py-0.5 text-[11px] font-bold t-muted">${state.showAllRoutines ? "ซ่อน ▴" : `เวรอื่น ๆ (+${ordered.length - 1}) ▾`}</button>`
+        </div>`;
+    };
+
+    box.innerHTML = `
+      ${featured.map(renderFeaturedRoutineCard).join("")}
+      ${others.length > 0
+        ? `<button id="toggleOtherRoutinesBtn" type="button" class="w-full py-0.5 text-[11px] font-bold t-muted">${state.showAllRoutines ? "ซ่อน ▴" : `เวรอื่น ๆ (+${others.length}) ▾`}</button>`
         : ""}
-      ${state.showAllRoutines && ordered.length > 1
-        ? `<div class="space-y-1.5">${ordered.slice(1).map((r) => `
-            <div class="apple-sub rounded-xl p-2.5 flex items-center justify-between text-xs">
-              <div><strong>${r.icon || "📌"} ${r.title}</strong><div class="text-[10px] t-muted">${DAY_NAMES_TH[r.dayOfWeek]} • ${r.currentMember.emoji} ${r.currentMember.name}</div></div>
-              <span class="text-[10px] font-bold ${r.doneThisWeek ? "t-success" : "t-muted"}">${r.doneThisWeek ? "เสร็จแล้ว" : "รอคิว"}</span>
-            </div>`).join("")}</div>`
+      ${state.showAllRoutines && others.length > 0
+        ? `<div class="space-y-1.5">${others.map((r) => {
+            const isMine = r.currentMember.id === state.currentUserId;
+            return `
+            <div class="apple-sub rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
+              <div class="min-w-0"><strong>${r.icon || "📌"} ${r.title}</strong><div class="text-[10px] t-muted">${DAY_NAMES_TH[r.dayOfWeek]} • ${r.currentMember.emoji} ${r.currentMember.name}</div></div>
+              ${!r.doneThisWeek && isMine
+                ? `<button data-complete-routine="${r.id}" type="button" class="btn-accent px-2.5 py-1.5 rounded-lg text-[10px] font-bold flex-shrink-0">ทำเลย ✓</button>`
+                : r.doneThisWeek
+                ? `<button data-next-queue="${r.id}" type="button" class="apple-sub px-2 py-1 rounded-lg text-[10px] font-bold t-success flex-shrink-0">✅ เสร็จแล้ว</button>`
+                : `<span class="text-[10px] font-bold t-muted flex-shrink-0">🔒 รอ ${r.currentMember.name}</span>`}
+            </div>`;
+          }).join("")}</div>`
         : ""}
     `;
 
-    box.querySelector("[data-complete-routine]")?.addEventListener("click", () => completeRoutine(primary.id));
-    box.querySelector("[data-next-queue]")?.addEventListener("click", () => advanceRoutineQueue(primary.id));
+    box.querySelectorAll("[data-complete-routine]").forEach((btn) => {
+      btn.addEventListener("click", () => completeRoutine(btn.getAttribute("data-complete-routine"), btn));
+    });
+    box.querySelectorAll("[data-next-queue]").forEach((btn) => {
+      btn.addEventListener("click", () => advanceRoutineQueue(btn.getAttribute("data-next-queue")));
+    });
     box.querySelector("#toggleOtherRoutinesBtn")?.addEventListener("click", () => {
       playMicroSound("tap"); state.showAllRoutines = !state.showAllRoutines; renderHomeTab();
     });
@@ -1684,12 +1841,15 @@ function renderFundTab() {
   document.getElementById("kpiOwedBack").textContent = formatBaht(settle.totalAdvances);
   document.getElementById("kpiUsableCash").textContent = formatBaht(pendingSettleAmt);
 
-  const idx = state.fundTab === "weekly" ? 0 : state.fundTab === "settle" ? 1 : 2;
-  document.getElementById("fundSegPill").style.transform = `translateX(${idx * 100}%)`;
   ["weekly", "settle", "history"].forEach((s) => {
     document.getElementById(`fundTab-${s}`).style.color = s === state.fundTab ? "var(--accent-text)" : "var(--text-sub)";
     document.getElementById(`fundView-${s}`).classList.toggle("hidden", s !== state.fundTab);
   });
+  const fundSegPill = document.getElementById("fundSegPill");
+  const activeFundTabBtn = document.getElementById(`fundTab-${state.fundTab}`);
+  if (fundSegPill && fundSegPill.parentElement && activeFundTabBtn) {
+    animateSplitPill(fundSegPill, fundSegPill.parentElement, activeFundTabBtn);
+  }
 
   const wk = state.activeFundWeek;
   const curWk = getDefaultWeekForMonth(state.monthKey);
@@ -1711,9 +1871,10 @@ function renderFundTab() {
         <div class="apple-sub rounded-xl p-2"><div class="text-[10px] t-muted">เข้าเดือนนี้</div><div class="text-sm font-black t-success">${formatBaht(df.totalCollected)}</div></div>
         <div class="apple-sub rounded-xl p-2"><div class="text-[10px] t-muted">เบิกไปแล้ว</div><div class="text-sm font-black t-danger">${formatBaht(df.totalWithdrawals)}</div></div>
       </div>
-      <div class="flex gap-1.5">
+      <div id="fundWeekTrack" class="seg-4">
+        <div id="fundWeekPill" class="seg-4-pill"></div>
         ${[1, 2, 3, 4].map((w) => `
-          <button type="button" data-select-week="${w}" class="flex-1 py-2 rounded-xl text-xs font-bold transition ${w === wk ? "btn-accent" : "apple-sub t-muted"}">ส.${w}${w === curWk ? " •" : ""}</button>`).join("")}
+          <button type="button" data-select-week="${w}" class="seg-btn text-xs" style="color: ${w === wk ? "var(--accent-text)" : "var(--text-sub)"};">ส.${w}${w === curWk ? " •" : ""}</button>`).join("")}
       </div>
     </div>
 
@@ -1721,14 +1882,13 @@ function renderFundTab() {
       ${MEMBERS.map((m) => {
         const st = df.getWeekStatus(m.id, wk);
         const isMe = m.id === state.currentUserId;
+        const needsMyAction = isMe && !st.isPaid && wk <= curWk;
         const mPrefs = getUserPrefs(m.id);
         const fObj = AVATAR_FRAMES.find((x) => x.id === mPrefs.avatarFrame) || AVATAR_FRAMES[0];
         const safeFrame = isCosmeticUnlocked(fObj.reqAch, m.id) ? fObj.id : "none";
         const weekSlipCount = st.weekSlips.length;
-        const hasAnySlip = weekSlipCount > 0 || st.allSlips.length > 0;
-        const slipBtnLabel = weekSlipCount > 1 ? `🖼️ ${weekSlipCount}` : hasAnySlip ? "🖼️" : "+ สลิป";
         return `
-          <div class="glass-card p-3 flex items-center justify-between gap-2 ${isMe ? "my-card-highlight" : ""}">
+          <div class="glass-card p-3 flex items-center justify-between gap-2 ${isMe ? "my-card-highlight" : ""} ${needsMyAction ? "action-target-card" : ""}">
             <div class="flex items-center gap-2.5 min-w-0">
               ${avatarHTML(m.emoji, safeFrame, "w-9 h-9 text-base")}
               <div class="min-w-0">
@@ -1744,6 +1904,8 @@ function renderFundTab() {
               <button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-2 rounded-xl text-[11px] font-bold t-accent active:scale-95 transition" title="ดู / จัดการสลิป">${weekSlipCount > 1 ? `🖼️ ${weekSlipCount}` : "🖼️"}</button>
               ${st.isPaid
                 ? `<button type="button" data-open-fund-slips="${m.id}" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-success active:scale-95 transition">+ สลิป</button>`
+                : needsMyAction
+                ? `<div class="relative flex-shrink-0"><button type="button" data-pay-wf="${m.id}" data-pay-amt="${st.remainingForWeek}" class="btn-accent action-target-btn px-3 py-2 rounded-xl text-xs font-bold">โอน ${formatBaht(st.remainingForWeek)}</button><span class="action-pin-badge">!</span></div>`
                 : `<button type="button" data-pay-wf="${m.id}" data-pay-amt="${st.remainingForWeek}" class="btn-accent px-3 py-2 rounded-xl text-xs font-bold">โอน ${formatBaht(st.remainingForWeek)}</button>`}
             </div>
           </div>`;
@@ -1751,9 +1913,39 @@ function renderFundTab() {
     </div>
   `;
 
+  const fundWkTrack = wkBox.querySelector("#fundWeekTrack");
+  const fundWkPill = wkBox.querySelector("#fundWeekPill");
+  const prevFundWkBtn = fundWkTrack?.querySelector(`[data-select-week="${state.prevFundWeek}"]`);
+  const curFundWkBtn = fundWkTrack?.querySelector(`[data-select-week="${wk}"]`);
+  if (fundWkTrack && fundWkPill && curFundWkBtn) {
+    if (state.prevFundWeek && state.prevFundWeek !== wk && prevFundWkBtn) {
+      animateSplitPill(fundWkPill, fundWkTrack, prevFundWkBtn, { instant: true });
+      requestAnimationFrame(() => animateSplitPill(fundWkPill, fundWkTrack, curFundWkBtn));
+    } else {
+      animateSplitPill(fundWkPill, fundWkTrack, curFundWkBtn, { instant: true });
+    }
+    state.prevFundWeek = wk;
+    initDraggableTabBar(fundWkTrack, fundWkPill, "[data-select-week]", (btn) => {
+      const nextWk = Number(btn.getAttribute("data-select-week"));
+      if (nextWk && nextWk !== state.activeFundWeek) {
+        playMicroSound("tap");
+        state.prevFundWeek = state.activeFundWeek;
+        state.activeFundWeek = nextWk;
+        renderFundTab();
+        syncCardEffects();
+      }
+    });
+  }
+
   wkBox.querySelector("#openFundWithdrawBtn")?.addEventListener("click", openFundWithdrawSheet);
   wkBox.querySelectorAll("[data-select-week]").forEach((btn) => {
-    btn.addEventListener("click", () => { playMicroSound("tap"); state.activeFundWeek = Number(btn.getAttribute("data-select-week")); renderFundTab(); syncCardEffects(); });
+    btn.addEventListener("click", () => {
+      playMicroSound("tap");
+      state.prevFundWeek = state.activeFundWeek;
+      state.activeFundWeek = Number(btn.getAttribute("data-select-week"));
+      renderFundTab();
+      syncCardEffects();
+    });
   });
   wkBox.querySelectorAll("[data-pay-wf]").forEach((btn) => {
     btn.addEventListener("click", () => openWeeklyFundPaySheet(btn.getAttribute("data-pay-wf"), wk, Number(btn.getAttribute("data-pay-amt"))));
@@ -1777,14 +1969,19 @@ function renderFundTab() {
     <div class="space-y-2">
       ${settle.transfers.length === 0
         ? `<div class="glass-card p-4 text-center text-xs font-bold t-success">✨ ไม่มียอดค้างเคลียร์เดือนนี้</div>`
-        : settle.transfers.map((t) => `
-          <div class="glass-card p-3.5 flex items-center justify-between gap-2">
+        : settle.transfers.map((t) => {
+          const isMyOwed = t.from.id === state.currentUserId;
+          return `
+          <div class="glass-card p-3.5 flex items-center justify-between gap-2 ${isMyOwed ? "my-card-highlight action-target-card" : ""}">
             <div>
               <div class="text-sm font-extrabold t-main">${t.from.emoji} ${t.from.name} ➔ ${t.to.emoji} ${t.to.name}</div>
               <div class="text-base font-black t-warning mt-0.5">${formatBaht(t.amount)}</div>
             </div>
-            <button type="button" data-settle-sheet="${t.from.id}|${t.to.id}|${t.amount}" class="btn-accent px-3 py-2 rounded-xl text-xs font-bold">โอนคืน</button>
-          </div>`).join("")}
+            ${isMyOwed
+              ? `<div class="relative flex-shrink-0"><button type="button" data-settle-sheet="${t.from.id}|${t.to.id}|${t.amount}" class="btn-accent action-target-btn px-3 py-2 rounded-xl text-xs font-bold">โอนคืน</button><span class="action-pin-badge">!</span></div>`
+              : `<button type="button" data-settle-sheet="${t.from.id}|${t.to.id}|${t.amount}" class="btn-accent px-3 py-2 rounded-xl text-xs font-bold">โอนคืน</button>`}
+          </div>`;
+        }).join("")}
     </div>
   `;
   stBox.querySelector("#openFundWithdrawBtn2")?.addEventListener("click", openFundWithdrawSheet);
@@ -1870,7 +2067,7 @@ function renderFundTab() {
         const showManageSlips = h.type === "withdrawal" || h.type === "deposit" || slipCount > 0;
         const slipBtnText = slipCount > 1 ? `🖼️ ${slipCount}` : slipCount === 1 ? "🖼️" : "+ สลิป";
         return `
-          <div class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-2">
+          <div data-hist-row class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-2">
             <div class="min-w-0 flex-1">
               <div class="text-xs font-bold t-main truncate">${h.icon} ${h.title}</div>
               <div class="text-[10px] t-muted mt-0.5 leading-snug">${h.sub}</div>
@@ -1916,7 +2113,13 @@ function renderFundTab() {
       }
     });
   });
-  histEl.querySelectorAll("[data-del-tx-id]").forEach((btn) => btn.addEventListener("click", () => deleteTransaction(btn.getAttribute("data-del-tx-type"), btn.getAttribute("data-del-tx-id"))));
+  histEl.querySelectorAll("[data-del-tx-id]").forEach((btn) =>
+    btn.addEventListener("click", () =>
+      deleteTransaction(btn.getAttribute("data-del-tx-type"), btn.getAttribute("data-del-tx-id"), {
+        rowEl: btn.closest("[data-hist-row]")
+      })
+    )
+  );
 
   if (state.currentTab === "fund" && state.fundTab === "history") {
     renderFundDonut(bills.totalBills, df.totalCollected, df.totalWithdrawals + settle.totalAdvances);
@@ -1972,11 +2175,12 @@ function renderFuelTab() {
 
   const mainCard = document.getElementById("fuelMainCard");
   mainCard.innerHTML = `
-    <div class="flex gap-1.5">
+    <div id="fuelWeekTrack" class="seg-4">
+      <div id="fuelWeekPill" class="seg-4-pill"></div>
       ${[1, 2, 3, 4].map((w) => {
         const wInfo = getFuelRoundInfo(state.monthData, w);
         const active = w === fl.weekNum;
-        return `<button type="button" data-fuel-week="${w}" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold transition ${active ? "btn-accent" : "apple-sub t-muted"}">ส.${w}${wInfo.completed ? " ✓" : w === curWk ? " •" : ""}</button>`;
+        return `<button type="button" data-fuel-week="${w}" class="seg-btn text-[11px]" style="color: ${active ? "var(--accent-text)" : "var(--text-sub)"};">ส.${w}${wInfo.completed ? " ✓" : w === curWk ? " •" : ""}</button>`;
       }).join("")}
     </div>
     <div class="flex items-center justify-between gap-2">
@@ -2032,30 +2236,69 @@ function renderFuelTab() {
       : ""}
   `;
 
-  mainCard.querySelectorAll("[data-fuel-week]").forEach((btn) => btn.addEventListener("click", () => { playMicroSound("tap"); state.activeFuelWeek = Number(btn.getAttribute("data-fuel-week")); renderFuelTab(); syncCardEffects(); }));
-  mainCard.querySelector("#confirmFuelBtn")?.addEventListener("click", async () => {
-    if (!state.monthData) return;
-    const fuelRounds = structuredClone(state.monthData.fuelRounds || {});
-    fuelRounds[String(fl.weekNum)] = { weekNum: fl.weekNum, totalAmount: fl.totalAmount, note: fl.note, completed: true, paidMembers: fl.paidMembers };
-    const stats = { ...(state.globalData?.stats || {}) };
-    const uStat = getMemberStats(state.currentUserId);
-    uStat.fuelPaid = (uStat.fuelPaid || 0) + 1;
-    stats[state.currentUserId] = uStat;
-    playMicroSound("success"); spawnCelebration("aurora", 36);
-    showIsland(`เติมน้ำมัน สัปดาห์ที่ ${fl.weekNum} เสร็จสิ้นแล้ว!`, "⛽");
-    await Promise.all([updateMonthField(state.monthKey, { fuelRounds }), updateGlobalField({ stats })]);
-  });
+  const fuelWkTrack = mainCard.querySelector("#fuelWeekTrack");
+  const fuelWkPill = mainCard.querySelector("#fuelWeekPill");
+  const prevFuelWkBtn = fuelWkTrack?.querySelector(`[data-fuel-week="${state.prevFuelWeek}"]`);
+  const curFuelWkBtn = fuelWkTrack?.querySelector(`[data-fuel-week="${fl.weekNum}"]`);
+  if (fuelWkTrack && fuelWkPill && curFuelWkBtn) {
+    if (state.prevFuelWeek && state.prevFuelWeek !== fl.weekNum && prevFuelWkBtn) {
+      animateSplitPill(fuelWkPill, fuelWkTrack, prevFuelWkBtn, { instant: true });
+      requestAnimationFrame(() => animateSplitPill(fuelWkPill, fuelWkTrack, curFuelWkBtn));
+    } else {
+      animateSplitPill(fuelWkPill, fuelWkTrack, curFuelWkBtn, { instant: true });
+    }
+    state.prevFuelWeek = fl.weekNum;
+    initDraggableTabBar(fuelWkTrack, fuelWkPill, "[data-fuel-week]", (btn) => {
+      const nextWk = Number(btn.getAttribute("data-fuel-week"));
+      if (nextWk && nextWk !== state.activeFuelWeek) {
+        playMicroSound("tap");
+        state.prevFuelWeek = state.activeFuelWeek;
+        state.activeFuelWeek = nextWk;
+        renderFuelTab();
+        syncCardEffects();
+      }
+    });
+  }
+
+  mainCard.querySelectorAll("[data-fuel-week]").forEach((btn) => btn.addEventListener("click", () => {
+    playMicroSound("tap");
+    state.prevFuelWeek = state.activeFuelWeek;
+    state.activeFuelWeek = Number(btn.getAttribute("data-fuel-week"));
+    renderFuelTab();
+    syncCardEffects();
+  }));
+  const confirmFuelBtn = mainCard.querySelector("#confirmFuelBtn");
+  if (confirmFuelBtn) {
+    prepareSendMorphButton(confirmFuelBtn);
+    confirmFuelBtn.addEventListener("click", async () => {
+      if (!state.monthData) return;
+      await runSendMorph(confirmFuelBtn, async () => {
+        const fuelRounds = structuredClone(state.monthData.fuelRounds || {});
+        fuelRounds[String(fl.weekNum)] = { weekNum: fl.weekNum, totalAmount: fl.totalAmount, note: fl.note, completed: true, paidMembers: fl.paidMembers };
+        const stats = { ...(state.globalData?.stats || {}) };
+        const uStat = getMemberStats(state.currentUserId);
+        uStat.fuelPaid = (uStat.fuelPaid || 0) + 1;
+        stats[state.currentUserId] = uStat;
+        await Promise.all([updateMonthField(state.monthKey, { fuelRounds }), updateGlobalField({ stats })]);
+        return true;
+      });
+      playMicroSound("success"); spawnCelebration("aurora", 36);
+      showIsland(`เติมน้ำมัน สัปดาห์ที่ ${fl.weekNum} เสร็จสิ้นแล้ว!`, "⛽");
+    });
+  }
 
   const grid = document.getElementById("fuelMembersGrid");
   grid.innerHTML = MEMBERS.map((m) => {
     const payInfo = fl.paidMembers[m.id];
     const paid = Boolean(payInfo?.paid);
     const isMe = m.id === state.currentUserId;
+    const needsMyFuelPay = isMe && !fl.completed && fl.totalAmount > 0 && !paid;
     const mPrefs = getUserPrefs(m.id);
     const fObj = AVATAR_FRAMES.find((x) => x.id === mPrefs.avatarFrame) || AVATAR_FRAMES[0];
     const safeFrame = isCosmeticUnlocked(fObj.reqAch, m.id) ? fObj.id : "none";
     return `
-      <button type="button" data-fuel-pay-member="${m.id}" class="glass-card p-3.5 text-center space-y-2 active:scale-95 transition ${isMe ? "my-card-highlight" : ""}">
+      <button type="button" data-fuel-pay-member="${m.id}" class="glass-card p-3.5 text-center space-y-2 active:scale-95 transition ${isMe ? "my-card-highlight" : ""} ${needsMyFuelPay ? "action-target-card action-target-btn" : ""}">
+        ${needsMyFuelPay ? `<span class="action-pin-badge">!</span>` : ""}
         <div class="flex justify-center">${avatarHTML(m.emoji, safeFrame, "w-10 h-10 text-lg")}</div>
         <div class="text-xs font-extrabold t-main truncate">${m.name}</div>
         ${fl.completed
@@ -2357,37 +2600,38 @@ function openVendorPayoutSheet(catKey) {
     });
   });
 
-  body.querySelector("#vpSaveBtn").addEventListener("click", async () => {
-    const saveBtn = body.querySelector("#vpSaveBtn");
-    saveBtn.disabled = true;
-    saveBtn.textContent = "⏳ กำลังบันทึก...";
+  const vpSaveBtn = body.querySelector("#vpSaveBtn");
+  prepareSendMorphButton(vpSaveBtn);
+  vpSaveBtn.addEventListener("click", async () => {
     try {
-      if (pendingVpEntry) {
-        await pendingVpEntry.readyPromise;
-        uploadedSlipUrl = pendingVpEntry.url || uploadedSlipUrl;
-      }
-      const amount = parseFloat(amtInput.value) || 0;
-      const vendorPayouts = structuredClone(state.monthData?.vendorPayouts || {});
-      vendorPayouts[catKey] = {
-        paid: true,
-        amount,
-        date: body.querySelector("#vpDateInput").value.trim() || pendingVpEntry?.ocrDate || getThaiTodayStr(),
-        time: timeInput.value.trim() || scannedSlipTime || getCurrentTimeStr(),
-        scannedTime: scannedSlipTime,
-        detail: pendingVpEntry?.ocrDetail || "",
-        slipUrl: uploadedSlipUrl
-      };
-      const patch = { vendorPayouts };
-      if (catKey === "internet" && state.monthData?.internetRollover?.enabled) {
-        patch.internetRollover = { ...state.monthData.internetRollover, enabled: false };
-      }
-      await updateMonthField(state.monthKey, patch);
+      const ok = await runSendMorph(vpSaveBtn, async () => {
+        if (pendingVpEntry) {
+          await pendingVpEntry.readyPromise;
+          uploadedSlipUrl = pendingVpEntry.url || uploadedSlipUrl;
+        }
+        const amount = parseFloat(amtInput.value) || 0;
+        const vendorPayouts = structuredClone(state.monthData?.vendorPayouts || {});
+        vendorPayouts[catKey] = {
+          paid: true,
+          amount,
+          date: body.querySelector("#vpDateInput").value.trim() || pendingVpEntry?.ocrDate || getThaiTodayStr(),
+          time: timeInput.value.trim() || scannedSlipTime || getCurrentTimeStr(),
+          scannedTime: scannedSlipTime,
+          detail: pendingVpEntry?.ocrDetail || "",
+          slipUrl: uploadedSlipUrl
+        };
+        const patch = { vendorPayouts };
+        if (catKey === "internet" && state.monthData?.internetRollover?.enabled) {
+          patch.internetRollover = { ...state.monthData.internetRollover, enabled: false };
+        }
+        await updateMonthField(state.monthKey, patch);
+        return amount;
+      });
+      if (ok === false) return;
       playMicroSound("success"); spawnCelebration("confetti", 30); closeSheet();
-      showIsland(`บันทึกจ่าย${cat.label} (${formatBaht(amount)}) เรียบร้อย!`, "🏦");
+      showIsland(`บันทึกจ่าย${cat.label} (${formatBaht(ok)}) เรียบร้อย!`, "🏦");
     } catch (err) {
       console.error("save vendor payout failed:", err);
-      saveBtn.disabled = false;
-      saveBtn.textContent = `✅ ยืนยันจ่าย${cat.label}เรียบร้อยแล้ว`;
       showIsland("บันทึกไม่สำเร็จ กรุณาลองใหม่", "⚠️");
     }
   });
@@ -2641,53 +2885,53 @@ function openFuelPaySheet(memberId, weekNum) {
       }
     });
   });
-  body.querySelector("#fpConfirmBtn").addEventListener("click", async () => {
-    const confirmBtn = body.querySelector("#fpConfirmBtn");
-    confirmBtn.disabled = true;
-    confirmBtn.textContent = "⏳ กำลังบันทึก...";
+  const confirmBtn = body.querySelector("#fpConfirmBtn");
+  prepareSendMorphButton(confirmBtn);
+  confirmBtn.addEventListener("click", async () => {
     try {
-      if (pendingFpEntry) {
-        await pendingFpEntry.readyPromise;
-        uploadedSlipUrl = pendingFpEntry.url || uploadedSlipUrl;
-      }
-      const fp = buildSlipFingerprint({
-        amount: fl.perPerson,
-        dateStr: pendingFpEntry?.ocrDate || getThaiTodayStr(),
-        note: `fuel_w${weekNum}_${memberId}`,
-        imageHash: pendingFpEntry?.imageHash || ""
+      const ok = await runSendMorph(confirmBtn, async () => {
+        if (pendingFpEntry) {
+          await pendingFpEntry.readyPromise;
+          uploadedSlipUrl = pendingFpEntry.url || uploadedSlipUrl;
+        }
+        const fp = buildSlipFingerprint({
+          amount: fl.perPerson,
+          dateStr: pendingFpEntry?.ocrDate || getThaiTodayStr(),
+          note: `fuel_w${weekNum}_${memberId}`,
+          imageHash: pendingFpEntry?.imageHash || ""
+        });
+        const existingHashes = state.monthData?.slipHashes || [];
+        if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
+          playMicroSound("alert");
+          triggerHaptic([35, 45, 35]);
+          showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫");
+          return false;
+        }
+        const fuelRounds = structuredClone(state.monthData?.fuelRounds || {});
+        const curRound = fuelRounds[String(weekNum)] || { weekNum, totalAmount: fl.totalAmount, note: fl.note, completed: false, paidMembers: {} };
+        if (!curRound.paidMembers) curRound.paidMembers = {};
+        curRound.paidMembers[memberId] = {
+          paid: true,
+          amount: fl.perPerson,
+          date: pendingFpEntry?.ocrDate || getThaiTodayStr(),
+          slipTime: pendingFpEntry?.ocrTime || getCurrentTimeStr(),
+          detail: pendingFpEntry?.ocrDetail || "",
+          slipUrl: uploadedSlipUrl
+        };
+        fuelRounds[String(weekNum)] = curRound;
+        const stats = { ...(state.globalData?.stats || {}) };
+        const uStat = getMemberStats(memberId);
+        uStat.fastPay = (uStat.fastPay || 0) + 1;
+        if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
+        stats[memberId] = uStat;
+        await Promise.all([updateMonthField(state.monthKey, { fuelRounds, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
+        return true;
       });
-      const existingHashes = state.monthData?.slipHashes || [];
-      if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
-        playMicroSound("alert");
-        triggerHaptic([35, 45, 35]);
-        confirmBtn.disabled = false;
-        confirmBtn.textContent = `✅ ยืนยันโอนค่าน้ำมัน ${formatBaht(fl.perPerson)}`;
-        return showIsland("🚨 ตรวจพบสลิปซ้ำในเดือนนี้!", "🚫");
-      }
-      const fuelRounds = structuredClone(state.monthData?.fuelRounds || {});
-      const curRound = fuelRounds[String(weekNum)] || { weekNum, totalAmount: fl.totalAmount, note: fl.note, completed: false, paidMembers: {} };
-      if (!curRound.paidMembers) curRound.paidMembers = {};
-      curRound.paidMembers[memberId] = {
-        paid: true,
-        amount: fl.perPerson,
-        date: pendingFpEntry?.ocrDate || getThaiTodayStr(),
-        slipTime: pendingFpEntry?.ocrTime || getCurrentTimeStr(),
-        detail: pendingFpEntry?.ocrDetail || "",
-        slipUrl: uploadedSlipUrl
-      };
-      fuelRounds[String(weekNum)] = curRound;
-      const stats = { ...(state.globalData?.stats || {}) };
-      const uStat = getMemberStats(memberId);
-      uStat.fastPay = (uStat.fastPay || 0) + 1;
-      if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
-      stats[memberId] = uStat;
-      await Promise.all([updateMonthField(state.monthKey, { fuelRounds, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
+      if (ok === false) return;
       playMicroSound("success"); spawnCelebration("confetti", 28); closeSheet();
       showIsland(`${member.name} เติมเข้าถัง +${formatBaht(fl.perPerson)} แล้ว!`, "⛽");
     } catch (err) {
       console.error("save fuel payment failed:", err);
-      confirmBtn.disabled = false;
-      confirmBtn.textContent = `✅ ยืนยันโอนค่าน้ำมัน ${formatBaht(fl.perPerson)}`;
       showIsland("บันทึกค่าน้ำมันไม่สำเร็จ กรุณาลองใหม่", "⚠️");
     }
   });
@@ -2725,9 +2969,10 @@ function openFundWithdrawSheet() {
         <!-- Mode switcher shown automatically when 2+ slips are attached -->
         <div id="fwModeToggleBox" class="hidden apple-sub rounded-2xl p-2 space-y-1.5 border" style="border-color: var(--card-border);">
           <div class="text-[10px] font-bold t-muted px-1">เลือกรูปแบบการบันทึกหลายสลิป:</div>
-          <div class="grid grid-cols-2 gap-1.5">
-            <button id="fwModeSeparateBtn" type="button" class="py-2 px-2 rounded-xl text-[11px] font-bold transition">🧾 แยกทีละสลิป</button>
-            <button id="fwModeCombinedBtn" type="button" class="py-2 px-2 rounded-xl text-[11px] font-bold transition">📦 รวมเป็น 1 รายการ</button>
+          <div id="fwModeTrack" class="seg-2">
+            <div id="fwModePill" class="seg-2-pill"></div>
+            <button id="fwModeSeparateBtn" type="button" class="seg-btn text-[11px]">🧾 แยกทีละสลิป</button>
+            <button id="fwModeCombinedBtn" type="button" class="seg-btn text-[11px]">📦 รวมเป็น 1 รายการ</button>
           </div>
         </div>
 
@@ -2761,6 +3006,8 @@ function openFundWithdrawSheet() {
   const slipCountBadge = body.querySelector("#fwSlipCountBadge");
   const ocrStatusEl = body.querySelector("#fwOcrStatus");
   const modeToggleBox = body.querySelector("#fwModeToggleBox");
+  const modeTrackEl = body.querySelector("#fwModeTrack");
+  const modePillEl = body.querySelector("#fwModePill");
   const modeSeparateBtn = body.querySelector("#fwModeSeparateBtn");
   const modeCombinedBtn = body.querySelector("#fwModeCombinedBtn");
   const groupSummaryEl = body.querySelector("#fwSlipGroupSummary");
@@ -2778,6 +3025,7 @@ function openFundWithdrawSheet() {
   const netLabel = body.querySelector("#fwNetLabel");
   const netAmountText = body.querySelector("#fwNetAmountText");
   const saveBtn = body.querySelector("#fwSaveBtn");
+  prepareSendMorphButton(saveBtn);
 
   const isSeparateMode = () => attachedSlips.length > 1 && batchMode === "separate";
 
@@ -2815,9 +3063,12 @@ function openFundWithdrawSheet() {
       netLabel.textContent = "ยอดเบิกกองกลางรวมทั้งหมด:";
       netAmountText.textContent = formatBaht(batchTotal);
       if (!isSaving) {
-        saveBtn.textContent = batchTotal > 0
-          ? `✅ ยืนยันเบิกเงิน ${attachedSlips.length} รายการ (รวม ${formatBaht(batchTotal)})`
-          : `✅ ยืนยันเบิกเงิน ${attachedSlips.length} รายการ`;
+        setSendMorphLabel(
+          saveBtn,
+          batchTotal > 0
+            ? `✅ ยืนยันเบิกเงิน ${attachedSlips.length} รายการ (รวม ${formatBaht(batchTotal)})`
+            : `✅ ยืนยันเบิกเงิน ${attachedSlips.length} รายการ`
+        );
       }
       return { itemsSum: batchTotal, slipTotal: batchTotal, personalAmt: 0, netAmount: batchTotal };
     }
@@ -2831,7 +3082,7 @@ function openFundWithdrawSheet() {
     netLabel.textContent = "ยอดเบิกกองกลางจริง:";
     netAmountText.textContent = formatBaht(netFromSlip);
     if (!isSaving) {
-      saveBtn.textContent = "✅ ยืนยันเบิกเงินจากกองกลาง";
+      setSendMorphLabel(saveBtn, "✅ ยืนยันเบิกเงินจากกองกลาง");
     }
     return { itemsSum, slipTotal: slipTotal || itemsSum, personalAmt, netAmount: netFromSlip };
   };
@@ -2842,9 +3093,10 @@ function openFundWithdrawSheet() {
     singleTxSection.classList.toggle("hidden", isSeparateMode());
 
     if (hasMulti) {
-      modeSeparateBtn.textContent = `🧾 แยกทีละสลิป (${attachedSlips.length} รายการ)`;
-      modeSeparateBtn.className = `py-2 px-2 rounded-xl text-[11px] font-bold transition ${batchMode === "separate" ? "btn-accent" : "apple-sub t-muted"}`;
-      modeCombinedBtn.className = `py-2 px-2 rounded-xl text-[11px] font-bold transition ${batchMode === "combined" ? "btn-accent" : "apple-sub t-muted"}`;
+      modeSeparateBtn.textContent = `🧾 แยกทีละสลิป (${attachedSlips.length})`;
+      modeSeparateBtn.style.color = batchMode === "separate" ? "var(--accent-text)" : "var(--text-sub)";
+      modeCombinedBtn.style.color = batchMode === "combined" ? "var(--accent-text)" : "var(--text-sub)";
+      animateSplitPill(modePillEl, modeTrackEl, batchMode === "separate" ? modeSeparateBtn : modeCombinedBtn);
     }
     calcNet();
   };
@@ -3123,90 +3375,90 @@ function openFundWithdrawSheet() {
     const memberId = body.querySelector("#fwMemberSelect").value;
     const sepMode = isSeparateMode();
 
+    const triggerInvalidShake = (msg) => {
+      playMicroSound("alert");
+      saveBtn.classList.remove("is-error");
+      void saveBtn.offsetWidth;
+      saveBtn.classList.add("is-error");
+      setTimeout(() => saveBtn.classList.remove("is-error"), 420);
+      return showIsland(msg, "⚠️");
+    };
+
     if (sepMode) {
       for (let i = 0; i < attachedSlips.length; i++) {
         if (getSlipEffectiveAmount(attachedSlips[i]) <= 0) {
-          return showIsland(`กรุณากรอกยอดเงินของสลิปที่ ${i + 1} ให้มากกว่า 0 บาท`, "⚠️");
+          return triggerInvalidShake(`กรุณากรอกยอดเงินของสลิปที่ ${i + 1} ให้มากกว่า 0 บาท`);
         }
       }
     } else {
       const { netAmount } = calcNet();
-      if (netAmount <= 0) return showIsland("กรุณากรอกยอดเบิกเข้าบ้านให้มากกว่า 0 บาท", "⚠️");
+      if (netAmount <= 0) return triggerInvalidShake("กรุณากรอกยอดเบิกเข้าบ้านให้มากกว่า 0 บาท");
     }
 
     isSaving = true;
-    saveBtn.disabled = true;
-    saveBtn.textContent = attachedSlips.some((s) => !s.uploadDone)
-      ? "⏳ กำลังอัปโหลดสลิปและบันทึก..."
-      : "⏳ กำลังบันทึกยอดเบิก...";
-
     try {
-      if (attachedSlips.length > 0) {
-        await Promise.all(attachedSlips.map((s) => s.readyPromise));
-      }
-
-      const existingHashes = state.monthData?.slipHashes || [];
-      const newHashes = [];
-      for (const s of attachedSlips) {
-        if (!s.imageHash) continue;
-        const fp = buildSlipFingerprint({ imageHash: s.imageHash });
-        if (isDuplicateSlip(existingHashes, fp) || newHashes.includes(fp)) {
-          playMicroSound("alert");
-          triggerHaptic([35, 45, 35]);
-          isSaving = false;
-          saveBtn.disabled = false;
-          calcNet();
-          return showIsland("🚨 ตรวจพบรูปสลิปซ้ำกับที่เคยแนบในเดือนนี้!", "🚫");
-        }
-        newHashes.push(fp);
-      }
-
-      if (sepMode) {
-        const baseTs = Date.now();
-        const withdrawalsBatch = attachedSlips.map((s, idx) => {
-          const amt = getSlipEffectiveAmount(s);
-          const sDate = (s.date || s.ocrDate || defaultToday).trim() || defaultToday;
-          const sTime = (s.time || s.ocrTime || defaultNow).trim() || defaultNow;
-          const sCat = s.category || s.ocrCategory || "other";
-          const sDetail = (s.detail || s.ocrDetail || "").trim() || getWithdrawCategoryLabel(sCat).replace(/^[^\s]+\s+/, "");
-          const singleSlip = s.url
-            ? [{ url: s.url, date: sDate, slipTime: sTime, amount: amt, imageHash: s.imageHash || "", detail: sDetail, category: sCat }]
-            : [];
-          return {
-            id: `fw_${baseTs}_${idx}`,
-            memberId,
-            date: sDate,
-            slipTime: sTime,
-            slipTotal: amt,
-            personalAmount: 0,
-            personalNote: "",
-            amount: amt,
-            items: [{ name: sDetail, category: sCat, amount: amt }],
-            summaryText: sDetail,
-            slips: singleSlip,
-            slipUrl: singleSlip[0]?.url || "",
-            url: singleSlip[0]?.url || ""
-          };
-        });
-
-        const saved = await appendFundWithdrawals(state.monthKey, withdrawalsBatch, newHashes);
-        if (state.monthData) {
-          state.monthData.fundWithdrawals = saved.fundWithdrawals;
+      const outcome = await runSendMorph(saveBtn, async () => {
+        if (attachedSlips.length > 0) {
+          await Promise.all(attachedSlips.map((s) => s.readyPromise));
         }
 
-        const totalBatchAmt = Math.round(withdrawalsBatch.reduce((sum, x) => sum + x.amount, 0) * 100) / 100;
-        const stats = { ...(state.globalData?.stats || {}) };
-        const uStat = getMemberStats(memberId);
-        uStat.totalSlips = (uStat.totalSlips || 0) + attachedSlips.filter((s) => s.url).length;
-        stats[memberId] = uStat;
-        updateGlobalField({ stats }).catch(() => {});
+        const existingHashes = state.monthData?.slipHashes || [];
+        const newHashes = [];
+        for (const s of attachedSlips) {
+          if (!s.imageHash) continue;
+          const fp = buildSlipFingerprint({ imageHash: s.imageHash });
+          if (isDuplicateSlip(existingHashes, fp) || newHashes.includes(fp)) {
+            playMicroSound("alert");
+            triggerHaptic([35, 45, 35]);
+            showIsland("🚨 ตรวจพบรูปสลิปซ้ำกับที่เคยแนบในเดือนนี้!", "🚫");
+            return false;
+          }
+          newHashes.push(fp);
+        }
 
-        playMicroSound("success");
-        spawnCelebration("confetti", 28);
-        closeSheet();
-        renderAllViews();
-        showIsland(`เบิกกองกลาง ${withdrawalsBatch.length} รายการ (รวม ${formatBaht(totalBatchAmt)}) เรียบร้อยแล้ว`, "💸");
-      } else {
+        if (sepMode) {
+          const baseTs = Date.now();
+          const withdrawalsBatch = attachedSlips.map((s, idx) => {
+            const amt = getSlipEffectiveAmount(s);
+            const sDate = (s.date || s.ocrDate || defaultToday).trim() || defaultToday;
+            const sTime = (s.time || s.ocrTime || defaultNow).trim() || defaultNow;
+            const sCat = s.category || s.ocrCategory || "other";
+            const sDetail = (s.detail || s.ocrDetail || "").trim() || getWithdrawCategoryLabel(sCat).replace(/^[^\s]+\s+/, "");
+            const singleSlip = s.url
+              ? [{ url: s.url, date: sDate, slipTime: sTime, amount: amt, imageHash: s.imageHash || "", detail: sDetail, category: sCat }]
+              : [];
+            return {
+              id: `fw_${baseTs}_${idx}`,
+              memberId,
+              date: sDate,
+              slipTime: sTime,
+              slipTotal: amt,
+              personalAmount: 0,
+              personalNote: "",
+              amount: amt,
+              items: [{ name: sDetail, category: sCat, amount: amt }],
+              summaryText: sDetail,
+              slips: singleSlip,
+              slipUrl: singleSlip[0]?.url || "",
+              url: singleSlip[0]?.url || ""
+            };
+          });
+
+          const saved = await appendFundWithdrawals(state.monthKey, withdrawalsBatch, newHashes);
+          if (state.monthData) {
+            state.monthData.fundWithdrawals = saved.fundWithdrawals;
+          }
+
+          const totalBatchAmt = Math.round(withdrawalsBatch.reduce((sum, x) => sum + x.amount, 0) * 100) / 100;
+          const stats = { ...(state.globalData?.stats || {}) };
+          const uStat = getMemberStats(memberId);
+          uStat.totalSlips = (uStat.totalSlips || 0) + attachedSlips.filter((s) => s.url).length;
+          stats[memberId] = uStat;
+          updateGlobalField({ stats }).catch(() => {});
+
+          return { message: `เบิกกองกลาง ${withdrawalsBatch.length} รายการ (รวม ${formatBaht(totalBatchAmt)}) เรียบร้อยแล้ว` };
+        }
+
         const { slipTotal, personalAmt, netAmount } = calcNet();
         const dateStr = dateInputEl.value.trim() || defaultToday;
         const timeStr = timeInputEl.value.trim() || defaultNow;
@@ -3255,19 +3507,25 @@ function openFundWithdrawSheet() {
         stats[memberId] = uStat;
         updateGlobalField({ stats }).catch(() => {});
 
-        playMicroSound("success");
-        spawnCelebration("confetti", 28);
-        closeSheet();
-        renderAllViews();
-        showIsland(
-          `เบิกกองกลาง ${formatBaht(netAmount)}${slipsPayload.length > 0 ? ` (${slipsPayload.length} สลิป)` : ""} เรียบร้อยแล้ว`,
-          "💸"
-        );
+        return {
+          message: `เบิกกองกลาง ${formatBaht(netAmount)}${slipsPayload.length > 0 ? ` (${slipsPayload.length} สลิป)` : ""} เรียบร้อยแล้ว`
+        };
+      });
+
+      if (outcome === false) {
+        isSaving = false;
+        calcNet();
+        return;
       }
+
+      playMicroSound("success");
+      spawnCelebration("confetti", 28);
+      closeSheet();
+      renderAllViews();
+      showIsland(outcome.message, "💸");
     } catch (err) {
       console.error("save fund withdrawal failed:", err);
       isSaving = false;
-      saveBtn.disabled = false;
       calcNet();
       showIsland("บันทึกไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่", "⚠️");
     }
@@ -3410,6 +3668,7 @@ function openWithdrawalSlipsSheet(withdrawalId) {
       if (!target) return;
       await deleteSlipFromTransaction("withdrawal", w.id, target.url, {
         slipLabel: `สลิปที่ ${idx + 1} จาก ${slips.length} ใบ`,
+        rowEl: btn.parentElement?.closest(".apple-sub"),
         onDeleted: () => openWithdrawalSlipsSheet(w.id)
       });
     });
@@ -3434,60 +3693,69 @@ function openWithdrawalSlipsSheet(withdrawalId) {
     renderExtras();
   });
 
+  prepareSendMorphButton(saveBtn);
   saveBtn.addEventListener("click", async () => {
     if (isSaving) return;
-    if (extraUploads.length === 0) return showIsland("กรุณาเลือกรูปสลิปอย่างน้อย 1 ใบก่อนบันทึก", "⚠️");
+    if (extraUploads.length === 0) {
+      playMicroSound("alert");
+      saveBtn.classList.remove("is-error");
+      void saveBtn.offsetWidth;
+      saveBtn.classList.add("is-error");
+      setTimeout(() => saveBtn.classList.remove("is-error"), 420);
+      return showIsland("กรุณาเลือกรูปสลิปอย่างน้อย 1 ใบก่อนบันทึก", "⚠️");
+    }
     isSaving = true;
-    saveBtn.disabled = true;
-    saveBtn.textContent = "⏳ กำลังอัปโหลดและบันทึก...";
     try {
-      await Promise.all(extraUploads.map((s) => s.readyPromise));
-      const existingHashes = state.monthData?.slipHashes || [];
-      const newHashes = [];
-      for (const s of extraUploads) {
-        if (!s.imageHash) continue;
-        const fp = buildSlipFingerprint({ imageHash: s.imageHash });
-        if (isDuplicateSlip(existingHashes, fp) || newHashes.includes(fp)) {
-          playMicroSound("alert");
-          isSaving = false;
-          saveBtn.disabled = false;
-          saveBtn.textContent = "💾 บันทึกสลิปเพิ่ม";
-          return showIsland("🚨 ตรวจพบรูปสลิปซ้ำกับที่เคยแนบในเดือนนี้!", "🚫");
+      const slipCount = await runSendMorph(saveBtn, async () => {
+        await Promise.all(extraUploads.map((s) => s.readyPromise));
+        const existingHashes = state.monthData?.slipHashes || [];
+        const newHashes = [];
+        for (const s of extraUploads) {
+          if (!s.imageHash) continue;
+          const fp = buildSlipFingerprint({ imageHash: s.imageHash });
+          if (isDuplicateSlip(existingHashes, fp) || newHashes.includes(fp)) {
+            playMicroSound("alert");
+            showIsland("🚨 ตรวจพบรูปสลิปซ้ำกับที่เคยแนบในเดือนนี้!", "🚫");
+            return false;
+          }
+          newHashes.push(fp);
         }
-        newHashes.push(fp);
-      }
-      const todayStr = getThaiTodayStr();
-      const nowTime = getCurrentTimeStr();
-      const slipsPayload = extraUploads
-        .filter((s) => s.url)
-        .map((s) => ({
-          url: s.url,
-          date: s.ocrDate || todayStr,
-          slipTime: s.ocrTime || nowTime,
-          amount: Number(s.ocrAmount) || 0,
-          imageHash: s.imageHash || "",
-          detail: (s.detail || s.ocrDetail || "").trim(),
-          category: s.category || s.ocrCategory || "other"
-        }));
+        const todayStr = getThaiTodayStr();
+        const nowTime = getCurrentTimeStr();
+        const slipsPayload = extraUploads
+          .filter((s) => s.url)
+          .map((s) => ({
+            url: s.url,
+            date: s.ocrDate || todayStr,
+            slipTime: s.ocrTime || nowTime,
+            amount: Number(s.ocrAmount) || 0,
+            imageHash: s.imageHash || "",
+            detail: (s.detail || s.ocrDetail || "").trim(),
+            category: s.category || s.ocrCategory || "other"
+          }));
 
-      const saved = await addSlipsToFundWithdrawal(state.monthKey, {
-        withdrawalId: w.id,
-        extraSlips: slipsPayload,
-        date: todayStr,
-        newSlipHashes: newHashes
+        const saved = await addSlipsToFundWithdrawal(state.monthKey, {
+          withdrawalId: w.id,
+          extraSlips: slipsPayload,
+          date: todayStr,
+          newSlipHashes: newHashes
+        });
+        if (state.monthData) {
+          state.monthData.fundWithdrawals = saved.fundWithdrawals;
+        }
+        return slipsPayload.length;
       });
-      if (state.monthData) {
-        state.monthData.fundWithdrawals = saved.fundWithdrawals;
+      if (slipCount === false) {
+        isSaving = false;
+        return;
       }
       playMicroSound("success");
       renderAllViews();
-      showIsland(`แนบสลิปเบิกเงินเพิ่ม ${slipsPayload.length} ใบแล้ว`, "📎");
+      showIsland(`แนบสลิปเบิกเงินเพิ่ม ${slipCount} ใบแล้ว`, "📎");
       openWithdrawalSlipsSheet(w.id);
     } catch (err) {
       console.error("addSlipsToFundWithdrawal failed:", err);
       isSaving = false;
-      saveBtn.disabled = false;
-      saveBtn.textContent = "💾 บันทึกสลิปเพิ่ม";
       showIsland("บันทึกสลิปไม่สำเร็จ กรุณาลองใหม่", "⚠️");
     }
   });
@@ -3591,17 +3859,27 @@ function openHousePaySheet(memberId) {
     body.querySelector("#hpSlipSection").classList.toggle("hidden", !hasPay);
     if (hasPay) renderPromptPayQr(body.querySelector("#hpQrCanvas"), sum);
   };
-  const setMode = (m) => {
-    payMode = m; playMicroSound("tap");
-    body.querySelector("#hpModePill").style.transform = m === "all" ? "translateX(0%)" : "translateX(100%)";
-    body.querySelector("#hpBtnAll").style.color = m === "all" ? "var(--accent-text)" : "var(--text-sub)";
-    body.querySelector("#hpBtnSplit").style.color = m === "split" ? "var(--accent-text)" : "var(--text-sub)";
+  const hpModePill = body.querySelector("#hpModePill");
+  const hpBtnAll = body.querySelector("#hpBtnAll");
+  const hpBtnSplit = body.querySelector("#hpBtnSplit");
+  const setMode = (m, instant = false) => {
+    payMode = m;
+    if (!instant) playMicroSound("tap");
+    animateSplitPill(hpModePill, hpModePill?.parentElement, m === "all" ? hpBtnAll : hpBtnSplit, { instant });
+    hpBtnAll.style.color = m === "all" ? "var(--accent-text)" : "var(--text-sub)";
+    hpBtnSplit.style.color = m === "split" ? "var(--accent-text)" : "var(--text-sub)";
     body.querySelector("#hpLumpBox").classList.toggle("hidden", m !== "all");
     body.querySelector("#hpSplitBox").classList.toggle("hidden", m !== "split");
     refreshTotals();
   };
-  body.querySelector("#hpBtnAll").addEventListener("click", () => setMode("all"));
-  body.querySelector("#hpBtnSplit").addEventListener("click", () => setMode("split"));
+  hpBtnAll.addEventListener("click", () => setMode("all"));
+  hpBtnSplit.addEventListener("click", () => setMode("split"));
+  if (hpModePill?.parentElement) {
+    initDraggableTabBar(hpModePill.parentElement, hpModePill, ".seg-btn", (btn) => {
+      const next = btn.id === "hpBtnSplit" ? "split" : "all";
+      if (next !== payMode) setMode(next);
+    });
+  }
   body.querySelectorAll(".hp-cat-cb").forEach((cb) => cb.addEventListener("change", refreshTotals));
   body.querySelector("#hpCopyPpBtn").addEventListener("click", copyPromptPayId);
   let pendingHpEntry = null;
@@ -3624,67 +3902,74 @@ function openHousePaySheet(memberId) {
       }
     });
   });
-  body.querySelector("#hpConfirmBtn").addEventListener("click", async () => {
+  const hpConfirmBtn = body.querySelector("#hpConfirmBtn");
+  prepareSendMorphButton(hpConfirmBtn);
+  hpConfirmBtn.addEventListener("click", async () => {
     const { ids, items, sum } = getSelection();
-    if (ids.length === 0 || sum <= 0) return showIsland("กรุณาเลือกรายการที่ต้องการจ่าย", "⚠️");
-    const confirmBtn = body.querySelector("#hpConfirmBtn");
-    confirmBtn.disabled = true;
-    confirmBtn.textContent = "⏳ กำลังบันทึก...";
+    if (ids.length === 0 || sum <= 0) {
+      playMicroSound("alert");
+      hpConfirmBtn.classList.remove("is-error");
+      void hpConfirmBtn.offsetWidth;
+      hpConfirmBtn.classList.add("is-error");
+      setTimeout(() => hpConfirmBtn.classList.remove("is-error"), 420);
+      return showIsland("กรุณาเลือกรายการที่ต้องการจ่าย", "⚠️");
+    }
     try {
-      if (pendingHpEntry) {
-        await pendingHpEntry.readyPromise;
-        uploadedSlipUrl = pendingHpEntry.url || uploadedSlipUrl;
-      }
-      const fp = buildSlipFingerprint({
-        amount: sum,
-        dateStr: pendingHpEntry?.ocrDate || getThaiTodayStr(),
-        note: `bill_${member.id}_${ids.join("_")}`,
-        imageHash: pendingHpEntry?.imageHash || ""
-      });
-      const existingHashes = state.monthData?.slipHashes || [];
-      if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
-        playMicroSound("alert");
-        triggerHaptic([35, 45, 35]);
-        confirmBtn.disabled = false;
-        confirmBtn.textContent = "✅ ยืนยันแนบสลิป & บันทึกจ่ายบิล";
-        return showIsland("🚨 ตรวจพบสลิปซ้ำ!", "🚫");
-      }
-      const memberBills = structuredClone(state.monthData?.memberBills || {});
-      if (!memberBills[member.id]) memberBills[member.id] = { rent: false, water: false, electric: false, internet: false };
-      ids.forEach((k) => { memberBills[member.id][k] = true; });
-      const labelStr = payMode === "all" ? "จ่ายบิลรวมทุกหมวด" : items.map((c) => c.label).join(", ");
-      const billTransactions = [
-        ...allMemberBillSlips,
-        {
-          id: `btx_${Date.now()}`,
-          memberId: member.id,
-          amount: sum,
-          date: pendingHpEntry?.ocrDate || getThaiTodayStr(),
-          slipTime: pendingHpEntry?.ocrTime || getCurrentTimeStr(),
-          detail: pendingHpEntry?.ocrDetail || "",
-          label: labelStr,
-          slipUrl: uploadedSlipUrl,
-          url: uploadedSlipUrl
+      const ok = await runSendMorph(hpConfirmBtn, async () => {
+        if (pendingHpEntry) {
+          await pendingHpEntry.readyPromise;
+          uploadedSlipUrl = pendingHpEntry.url || uploadedSlipUrl;
         }
-      ];
-      const allFourPaid = BILL_CATEGORIES.every((c) => Boolean(memberBills[member.id][c.key]));
-      const stats = { ...(state.globalData?.stats || {}) };
-      const uStat = getMemberStats(member.id);
-      uStat.fastPay = (uStat.fastPay || 0) + 1;
-      if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
-      if (allFourPaid) uStat.fullBill = Math.max(1, uStat.fullBill || 0);
-      stats[member.id] = uStat;
-      await Promise.all([updateMonthField(state.monthKey, { memberBills, billTransactions, billSlips: billTransactions, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
+        const fp = buildSlipFingerprint({
+          amount: sum,
+          dateStr: pendingHpEntry?.ocrDate || getThaiTodayStr(),
+          note: `bill_${member.id}_${ids.join("_")}`,
+          imageHash: pendingHpEntry?.imageHash || ""
+        });
+        const existingHashes = state.monthData?.slipHashes || [];
+        if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
+          playMicroSound("alert");
+          triggerHaptic([35, 45, 35]);
+          showIsland("🚨 ตรวจพบสลิปซ้ำ!", "🚫");
+          return false;
+        }
+        const memberBills = structuredClone(state.monthData?.memberBills || {});
+        if (!memberBills[member.id]) memberBills[member.id] = { rent: false, water: false, electric: false, internet: false };
+        ids.forEach((k) => { memberBills[member.id][k] = true; });
+        const labelStr = payMode === "all" ? "จ่ายบิลรวมทุกหมวด" : items.map((c) => c.label).join(", ");
+        const billTransactions = [
+          ...allMemberBillSlips,
+          {
+            id: `btx_${Date.now()}`,
+            memberId: member.id,
+            amount: sum,
+            date: pendingHpEntry?.ocrDate || getThaiTodayStr(),
+            slipTime: pendingHpEntry?.ocrTime || getCurrentTimeStr(),
+            detail: pendingHpEntry?.ocrDetail || "",
+            label: labelStr,
+            slipUrl: uploadedSlipUrl,
+            url: uploadedSlipUrl
+          }
+        ];
+        const allFourPaid = BILL_CATEGORIES.every((c) => Boolean(memberBills[member.id][c.key]));
+        const stats = { ...(state.globalData?.stats || {}) };
+        const uStat = getMemberStats(member.id);
+        uStat.fastPay = (uStat.fastPay || 0) + 1;
+        if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
+        if (allFourPaid) uStat.fullBill = Math.max(1, uStat.fullBill || 0);
+        stats[member.id] = uStat;
+        await Promise.all([updateMonthField(state.monthKey, { memberBills, billTransactions, billSlips: billTransactions, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }), updateGlobalField({ stats })]);
+        return true;
+      });
+      if (ok === false) return;
       playMicroSound("success"); spawnCelebration("confetti", 34); closeSheet();
       showIsland(`${member.name} จ่ายค่าบ้าน ${formatBaht(sum)} สำเร็จ!`, "🏠");
     } catch (err) {
       console.error("save house bill failed:", err);
-      confirmBtn.disabled = false;
-      confirmBtn.textContent = "✅ ยืนยันแนบสลิป & บันทึกจ่ายบิล";
       showIsland("บันทึกจ่ายบิลไม่สำเร็จ กรุณาลองใหม่", "⚠️");
     }
   });
-  setMode("all");
+  setMode("all", true);
 }
 
 function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
@@ -3823,89 +4108,97 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
 
   body.querySelector("#wfCopyPpBtn").addEventListener("click", copyPromptPayId);
 
+  prepareSendMorphButton(confirmBtn);
   confirmBtn.addEventListener("click", async () => {
     if (isSaving) return;
     const amount = Math.round((parseFloat(amtInput.value) || 0) * 100) / 100;
-    if (!Number.isFinite(amount) || amount <= 0) return showIsland("กรุณากรอกยอดเงินให้ถูกต้อง", "⚠️");
+    if (!Number.isFinite(amount) || amount <= 0) {
+      playMicroSound("alert");
+      confirmBtn.classList.remove("is-error");
+      void confirmBtn.offsetWidth;
+      confirmBtn.classList.add("is-error");
+      setTimeout(() => confirmBtn.classList.remove("is-error"), 420);
+      return showIsland("กรุณากรอกยอดเงินให้ถูกต้อง", "⚠️");
+    }
 
     isSaving = true;
-    confirmBtn.disabled = true;
-    confirmBtn.textContent = attachedSlips.some((s) => !s.uploadDone)
-      ? "⏳ กำลังอัปโหลดสลิป..."
-      : "⏳ กำลังบันทึกยอด...";
-
     try {
-      // Wait for ALL attached slips to finish uploading before saving!
-      await Promise.all(attachedSlips.map((s) => s.readyPromise));
+      const slipCount = await runSendMorph(confirmBtn, async () => {
+        // Wait for ALL attached slips to finish uploading before saving!
+        await Promise.all(attachedSlips.map((s) => s.readyPromise));
 
-      const existingHashes = state.monthData?.slipHashes || [];
-      const newHashes = [];
-      for (const s of attachedSlips) {
-        if (!s.imageHash) continue;
-        const fp = buildSlipFingerprint({ imageHash: s.imageHash });
-        if (isDuplicateSlip(existingHashes, fp) || newHashes.includes(fp)) {
-          playMicroSound("alert");
-          triggerHaptic([35, 45, 35]);
-          isSaving = false;
-          confirmBtn.disabled = false;
-          confirmBtn.textContent = "✅ ยืนยันโอนเข้ากองกลาง";
-          return showIsland("🚨 ตรวจพบรูปสลิปซ้ำกับที่เคยแนบในเดือนนี้!", "🚫");
+        const existingHashes = state.monthData?.slipHashes || [];
+        const newHashes = [];
+        for (const s of attachedSlips) {
+          if (!s.imageHash) continue;
+          const fp = buildSlipFingerprint({ imageHash: s.imageHash });
+          if (isDuplicateSlip(existingHashes, fp) || newHashes.includes(fp)) {
+            playMicroSound("alert");
+            triggerHaptic([35, 45, 35]);
+            showIsland("🚨 ตรวจพบรูปสลิปซ้ำกับที่เคยแนบในเดือนนี้!", "🚫");
+            return false;
+          }
+          newHashes.push(fp);
         }
-        newHashes.push(fp);
+
+        const todayStr = getThaiTodayStr();
+        const nowTime = getCurrentTimeStr();
+        const slipsPayload = attachedSlips
+          .filter((s) => s.url)
+          .map((s) => ({
+            url: s.url,
+            date: s.ocrDate || todayStr,
+            slipTime: s.ocrTime || nowTime,
+            amount: Number(s.ocrAmount) || 0,
+            imageHash: s.imageHash || "",
+            detail: (s.detail || s.ocrDetail || "").trim()
+          }));
+
+        const newDeposit = {
+          id: `fd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          memberId: member.id,
+          amount,
+          date: slipsPayload[0]?.date || todayStr,
+          slipTime: slipsPayload[0]?.slipTime || nowTime,
+          weekNum,
+          note: `สมทบกองกลาง สัปดาห์ ${weekNum}`,
+          purpose: "general",
+          slips: slipsPayload,
+          slipUrl: slipsPayload[0]?.url || "",
+          url: slipsPayload[0]?.url || ""
+        };
+
+        const saved = await appendFundDeposit(state.monthKey, newDeposit, newHashes);
+
+        // Update local state immediately so balance & slips reflect right away
+        if (state.monthData) {
+          state.monthData.fundDeposits = saved.fundDeposits;
+          renderAllViews();
+        }
+
+        const stats = { ...(state.globalData?.stats || {}) };
+        const uStat = getMemberStats(member.id);
+        uStat.fastPay = (uStat.fastPay || 0) + 1;
+        if (slipsPayload.length > 0) uStat.totalSlips = (uStat.totalSlips || 0) + slipsPayload.length;
+        stats[member.id] = uStat;
+        updateGlobalField({ stats }).catch(() => {});
+
+        return slipsPayload.length;
+      });
+
+      if (slipCount === false) {
+        isSaving = false;
+        return;
       }
-
-      const todayStr = getThaiTodayStr();
-      const nowTime = getCurrentTimeStr();
-      const slipsPayload = attachedSlips
-        .filter((s) => s.url)
-        .map((s) => ({
-          url: s.url,
-          date: s.ocrDate || todayStr,
-          slipTime: s.ocrTime || nowTime,
-          amount: Number(s.ocrAmount) || 0,
-          imageHash: s.imageHash || "",
-          detail: (s.detail || s.ocrDetail || "").trim()
-        }));
-
-      const newDeposit = {
-        id: `fd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        memberId: member.id,
-        amount,
-        date: slipsPayload[0]?.date || todayStr,
-        slipTime: slipsPayload[0]?.slipTime || nowTime,
-        weekNum,
-        note: `สมทบกองกลาง สัปดาห์ ${weekNum}`,
-        purpose: "general",
-        slips: slipsPayload,
-        slipUrl: slipsPayload[0]?.url || "",
-        url: slipsPayload[0]?.url || ""
-      };
-
-      const saved = await appendFundDeposit(state.monthKey, newDeposit, newHashes);
-
-      // Update local state immediately so balance & slips reflect right away
-      if (state.monthData) {
-        state.monthData.fundDeposits = saved.fundDeposits;
-        renderAllViews();
-      }
-
-      const stats = { ...(state.globalData?.stats || {}) };
-      const uStat = getMemberStats(member.id);
-      uStat.fastPay = (uStat.fastPay || 0) + 1;
-      if (slipsPayload.length > 0) uStat.totalSlips = (uStat.totalSlips || 0) + slipsPayload.length;
-      stats[member.id] = uStat;
-      updateGlobalField({ stats }).catch(() => {});
 
       playMicroSound("success");
       spawnCelebration("confetti", 30);
       closeSheet();
-      const slipNote = slipsPayload.length > 0 ? ` (${slipsPayload.length} สลิป)` : "";
+      const slipNote = slipCount > 0 ? ` (${slipCount} สลิป)` : "";
       showIsland(`${member.name} โอนเข้ากองกลาง +${formatBaht(amount)}${slipNote} แล้ว!`, "💎");
     } catch (err) {
       console.error("appendFundDeposit failed:", err);
       isSaving = false;
-      confirmBtn.disabled = false;
-      confirmBtn.textContent = "✅ ยืนยันโอนเข้ากองกลาง";
       showIsland("บันทึกยอดเข้ากองกลางไม่สำเร็จ กรุณาลองใหม่", "⚠️");
     }
   });
@@ -4086,6 +4379,7 @@ function openMemberFundSlipsSheet(memberId, weekNum) {
       if (!target) return;
       await deleteSlipFromTransaction("deposit", target.depositId, target.url, {
         slipLabel: `สลิปที่ ${idx + 1} (สัปดาห์ที่ ${weekNum})`,
+        rowEl: btn.parentElement?.closest(".apple-sub"),
         onDeleted: () => openMemberFundSlipsSheet(member.id, weekNum)
       });
     });
@@ -4124,6 +4418,7 @@ function openMemberFundSlipsSheet(memberId, weekNum) {
       if (!s) return;
       await deleteSlipFromTransaction("deposit", s.depositId, s.url, {
         slipLabel: s.weekNum ? `สลิปสัปดาห์ที่ ${s.weekNum}` : "สลิปกองกลาง",
+        rowEl: btn.parentElement?.closest(".apple-sub"),
         onDeleted: () => openMemberFundSlipsSheet(member.id, weekNum)
       });
     });
@@ -4133,88 +4428,97 @@ function openMemberFundSlipsSheet(memberId, weekNum) {
     btn.addEventListener("click", async () => {
       const depId = btn.getAttribute("data-mfs-del-tx");
       await deleteTransaction("deposit", depId, {
+        rowEl: btn.parentElement?.closest(".apple-sub"),
         onDeleted: () => openMemberFundSlipsSheet(member.id, weekNum)
       });
     });
   });
 
+  prepareSendMorphButton(saveBtn);
   saveBtn.addEventListener("click", async () => {
     if (isSaving) return;
     const extraAmt = addAmtCb.checked ? Math.max(0, Math.round((parseFloat(extraAmtInput.value) || 0) * 100) / 100) : 0;
     if (extraUploads.length === 0 && extraAmt <= 0) {
+      playMicroSound("alert");
+      saveBtn.classList.remove("is-error");
+      void saveBtn.offsetWidth;
+      saveBtn.classList.add("is-error");
+      setTimeout(() => saveBtn.classList.remove("is-error"), 420);
       return showIsland("กรุณาเลือกรูปสลิปอย่างน้อย 1 ใบก่อนบันทึก", "⚠️");
     }
 
     isSaving = true;
-    saveBtn.disabled = true;
-    saveBtn.textContent = "⏳ กำลังอัปโหลดและบันทึก...";
-
     try {
-      await Promise.all(extraUploads.map((s) => s.readyPromise));
+      const slipCount = await runSendMorph(saveBtn, async () => {
+        await Promise.all(extraUploads.map((s) => s.readyPromise));
 
-      const existingHashes = state.monthData?.slipHashes || [];
-      const newHashes = [];
-      for (const s of extraUploads) {
-        if (!s.imageHash) continue;
-        const fp = buildSlipFingerprint({ imageHash: s.imageHash });
-        if (isDuplicateSlip(existingHashes, fp) || newHashes.includes(fp)) {
-          playMicroSound("alert");
-          isSaving = false;
-          saveBtn.disabled = false;
-          saveBtn.textContent = "💾 บันทึกสลิปเพิ่ม";
-          return showIsland("🚨 ตรวจพบรูปสลิปซ้ำกับที่เคยแนบในเดือนนี้!", "🚫");
+        const existingHashes = state.monthData?.slipHashes || [];
+        const newHashes = [];
+        for (const s of extraUploads) {
+          if (!s.imageHash) continue;
+          const fp = buildSlipFingerprint({ imageHash: s.imageHash });
+          if (isDuplicateSlip(existingHashes, fp) || newHashes.includes(fp)) {
+            playMicroSound("alert");
+            showIsland("🚨 ตรวจพบรูปสลิปซ้ำกับที่เคยแนบในเดือนนี้!", "🚫");
+            return false;
+          }
+          newHashes.push(fp);
         }
-        newHashes.push(fp);
-      }
 
-      const todayStr = getThaiTodayStr();
-      const nowTime = getCurrentTimeStr();
-      const slipsPayload = extraUploads
-        .filter((s) => s.url)
-        .map((s) => ({
-          url: s.url,
-          date: s.ocrDate || todayStr,
-          slipTime: s.ocrTime || nowTime,
-          amount: Number(s.ocrAmount) || 0,
-          imageHash: s.imageHash || "",
-          detail: (s.detail || s.ocrDetail || "").trim()
-        }));
+        const todayStr = getThaiTodayStr();
+        const nowTime = getCurrentTimeStr();
+        const slipsPayload = extraUploads
+          .filter((s) => s.url)
+          .map((s) => ({
+            url: s.url,
+            date: s.ocrDate || todayStr,
+            slipTime: s.ocrTime || nowTime,
+            amount: Number(s.ocrAmount) || 0,
+            imageHash: s.imageHash || "",
+            detail: (s.detail || s.ocrDetail || "").trim()
+          }));
 
-      const saved = await addSlipsToFundDeposit(state.monthKey, {
-        memberId: member.id,
-        weekNum,
-        extraSlips: slipsPayload,
-        extraAmount: extraAmt,
-        date: slipsPayload[0]?.date || todayStr,
-        newSlipHashes: newHashes
+        const saved = await addSlipsToFundDeposit(state.monthKey, {
+          memberId: member.id,
+          weekNum,
+          extraSlips: slipsPayload,
+          extraAmount: extraAmt,
+          date: slipsPayload[0]?.date || todayStr,
+          newSlipHashes: newHashes
+        });
+
+        if (state.monthData) {
+          state.monthData.fundDeposits = saved.fundDeposits;
+          renderAllViews();
+        }
+
+        if (slipsPayload.length > 0) {
+          const stats = { ...(state.globalData?.stats || {}) };
+          const uStat = getMemberStats(member.id);
+          uStat.totalSlips = (uStat.totalSlips || 0) + slipsPayload.length;
+          if (extraAmt > 0) uStat.fastPay = (uStat.fastPay || 0) + 1;
+          stats[member.id] = uStat;
+          updateGlobalField({ stats }).catch(() => {});
+        }
+
+        return slipsPayload.length;
       });
 
-      if (state.monthData) {
-        state.monthData.fundDeposits = saved.fundDeposits;
-        renderAllViews();
-      }
-
-      if (slipsPayload.length > 0) {
-        const stats = { ...(state.globalData?.stats || {}) };
-        const uStat = getMemberStats(member.id);
-        uStat.totalSlips = (uStat.totalSlips || 0) + slipsPayload.length;
-        if (extraAmt > 0) uStat.fastPay = (uStat.fastPay || 0) + 1;
-        stats[member.id] = uStat;
-        updateGlobalField({ stats }).catch(() => {});
+      if (slipCount === false) {
+        isSaving = false;
+        return;
       }
 
       playMicroSound("success");
       spawnCelebration("confetti", 24);
       closeSheet();
       const msg = extraAmt > 0
-        ? `เพิ่มยอด +${formatBaht(extraAmt)} และแนบสลิป ${slipsPayload.length} ใบแล้ว!`
-        : `แนบสลิปเพิ่ม ${slipsPayload.length} ใบ (สัปดาห์ที่ ${weekNum}) แล้ว!`;
+        ? `เพิ่มยอด +${formatBaht(extraAmt)} และแนบสลิป ${slipCount} ใบแล้ว!`
+        : `แนบสลิปเพิ่ม ${slipCount} ใบ (สัปดาห์ที่ ${weekNum}) แล้ว!`;
       showIsland(msg, "🖼️");
     } catch (err) {
       console.error("addSlipsToFundDeposit failed:", err);
       isSaving = false;
-      saveBtn.disabled = false;
-      saveBtn.textContent = "💾 บันทึกสลิปเพิ่ม";
       showIsland("บันทึกสลิปไม่สำเร็จ กรุณาลองใหม่", "⚠️");
     }
   });
@@ -4257,46 +4561,47 @@ function openSettlementPaySheet(fromId, toId, amount) {
       }
     });
   });
-  body.querySelector("#stConfirmBtn").addEventListener("click", async () => {
-    const confirmBtn = body.querySelector("#stConfirmBtn");
-    confirmBtn.disabled = true;
-    confirmBtn.textContent = "⏳ กำลังบันทึก...";
+  const confirmBtn = body.querySelector("#stConfirmBtn");
+  prepareSendMorphButton(confirmBtn);
+  confirmBtn.addEventListener("click", async () => {
     try {
-      if (pendingStEntry) {
-        await pendingStEntry.readyPromise;
-        uploadedSlipUrl = pendingStEntry.url || uploadedSlipUrl;
-      }
-      const settlements = [
-        ...cleanList(state.monthData?.settlements),
-        {
-          id: `st_${Date.now()}`,
-          fromId,
-          toId,
-          fromLabel: fromM.name,
-          toLabel: toM.name,
-          note: pendingStEntry?.ocrDetail ? `${fromM.name} โอนคืนให้ ${toM.name} (${pendingStEntry.ocrDetail})` : `${fromM.name} โอนคืนให้ ${toM.name}`,
-          amount,
-          date: pendingStEntry?.ocrDate || getThaiTodayStr(),
-          slipTime: pendingStEntry?.ocrTime || getCurrentTimeStr(),
-          slipUrl: uploadedSlipUrl,
-          url: uploadedSlipUrl
+      const ok = await runSendMorph(confirmBtn, async () => {
+        if (pendingStEntry) {
+          await pendingStEntry.readyPromise;
+          uploadedSlipUrl = pendingStEntry.url || uploadedSlipUrl;
         }
-      ];
-      const tasks = [updateMonthField(state.monthKey, { settlements })];
-      if (uploadedSlipUrl) {
-        const stats = { ...(state.globalData?.stats || {}) };
-        const uStat = getMemberStats(fromId);
-        uStat.totalSlips = (uStat.totalSlips || 0) + 1;
-        stats[fromId] = uStat;
-        tasks.push(updateGlobalField({ stats }));
-      }
-      await Promise.all(tasks);
+        const settlements = [
+          ...cleanList(state.monthData?.settlements),
+          {
+            id: `st_${Date.now()}`,
+            fromId,
+            toId,
+            fromLabel: fromM.name,
+            toLabel: toM.name,
+            note: pendingStEntry?.ocrDetail ? `${fromM.name} โอนคืนให้ ${toM.name} (${pendingStEntry.ocrDetail})` : `${fromM.name} โอนคืนให้ ${toM.name}`,
+            amount,
+            date: pendingStEntry?.ocrDate || getThaiTodayStr(),
+            slipTime: pendingStEntry?.ocrTime || getCurrentTimeStr(),
+            slipUrl: uploadedSlipUrl,
+            url: uploadedSlipUrl
+          }
+        ];
+        const tasks = [updateMonthField(state.monthKey, { settlements })];
+        if (uploadedSlipUrl) {
+          const stats = { ...(state.globalData?.stats || {}) };
+          const uStat = getMemberStats(fromId);
+          uStat.totalSlips = (uStat.totalSlips || 0) + 1;
+          stats[fromId] = uStat;
+          tasks.push(updateGlobalField({ stats }));
+        }
+        await Promise.all(tasks);
+        return true;
+      });
+      if (ok === false) return;
       playMicroSound("success"); spawnCelebration("gold", 30); closeSheet();
       showIsland(`บันทึกการโอนคืน ${formatBaht(amount)} แล้ว`, "⚖️");
     } catch (err) {
       console.error("save settlement failed:", err);
-      confirmBtn.disabled = false;
-      confirmBtn.textContent = "✅ ยืนยันโอนคืนแล้ว";
       showIsland("บันทึกการโอนคืนไม่สำเร็จ กรุณาลองใหม่", "⚠️");
     }
   });
@@ -4309,19 +4614,40 @@ async function adjustWeeklyRate(delta) {
   await updateMonthField(state.monthKey, { weeklyTargetPerPerson: next });
 }
 
-async function completeRoutine(routineId) {
+async function completeRoutine(routineId, triggerBtn = null) {
   if (!state.globalData) return;
   const routines = [...(state.globalData.routines || [])];
   const idx = routines.findIndex((r) => r.id === routineId);
   if (idx === -1) return;
-  routines[idx] = { ...routines[idx], doneThisWeek: true };
-  const stats = { ...(state.globalData.stats || {}) };
-  const uStat = getMemberStats(state.currentUserId);
-  uStat.dutyDone = (uStat.dutyDone || 0) + 1;
-  stats[state.currentUserId] = uStat;
+
+  const r = routines[idx];
+  const q = Array.isArray(r.queue) && r.queue.length > 0 ? r.queue : MEMBERS.map((m) => m.id);
+  const ownerId = q[(Number(r.currentIndex) || 0) % q.length];
+  if (ownerId !== state.currentUserId) {
+    const owner = getMemberById(ownerId);
+    playMicroSound("alert");
+    triggerHaptic([25, 35, 25]);
+    showIsland(`เฉพาะเจ้าของเวร (${owner.emoji} ${owner.name}) เท่านั้นที่กดทำเสร็จได้`, "🔒");
+    return;
+  }
+
+  const doComplete = async () => {
+    routines[idx] = { ...r, doneThisWeek: true };
+    const stats = { ...(state.globalData.stats || {}) };
+    const uStat = getMemberStats(state.currentUserId);
+    uStat.dutyDone = (uStat.dutyDone || 0) + 1;
+    stats[state.currentUserId] = uStat;
+    await updateGlobalField({ routines, stats });
+    return true;
+  };
+
+  if (triggerBtn) {
+    await runSendMorph(triggerBtn, doComplete, { minSendMs: 260, successHoldMs: 360 });
+  } else {
+    await doComplete();
+  }
   playMicroSound("success"); triggerHaptic(18); spawnCelebration("confetti", 28);
-  showIsland(`ทำ "${routines[idx].title}" เสร็จแล้ว!`, "✅");
-  await updateGlobalField({ routines, stats });
+  showIsland(`ทำ "${r.title}" เสร็จแล้ว!`, "✅");
 }
 
 async function advanceRoutineQueue(routineId) {
@@ -4336,7 +4662,7 @@ async function advanceRoutineQueue(routineId) {
   await updateGlobalField({ routines });
 }
 
-function openCosmeticSheet() {
+function openCosmeticSheet(prevMode = null) {
   playMicroSound("tap");
   const prefs = getUserPrefs();
   const mode = prefs.mode === "light" ? "light" : "dark";
@@ -4350,7 +4676,7 @@ function openCosmeticSheet() {
 
   openSheet(
     "🎨 Cosmetic Studio",
-    `<div class="seg-2"><div class="seg-2-pill" style="transform: translateX(${mode === "light" ? "0%" : "100%"});"></div><button type="button" data-set-mode="light" class="seg-btn" style="color:${mode === "light" ? "var(--accent-text)" : "var(--text-sub)"};">☀️ โหมดสว่าง</button><button type="button" data-set-mode="dark" class="seg-btn" style="color:${mode === "dark" ? "var(--accent-text)" : "var(--text-sub)"};">🌙 โหมดมืด</button></div>
+    `<div id="cosmeticModeTrack" class="seg-2"><div id="cosmeticModePill" class="seg-2-pill"></div><button type="button" data-set-mode="light" class="seg-btn" style="color:${mode === "light" ? "var(--accent-text)" : "var(--text-sub)"};">☀️ โหมดสว่าง</button><button type="button" data-set-mode="dark" class="seg-btn" style="color:${mode === "dark" ? "var(--accent-text)" : "var(--text-sub)"};">🌙 โหมดมืด</button></div>
     <div class="text-xs font-extrabold t-main pt-2">🪩 พื้นผิวการ์ด (ปลดล็อกตามความ Rare)</div>
     <div class="grid grid-cols-2 gap-2">${SURFACE_OPTIONS.map((s) => { const unlocked = isCosmeticUnlocked(s.reqAch); const active = unlocked && prefs.surface === s.id; return `<button type="button" data-pick-surface="${s.id}" class="apple-sub p-2.5 rounded-2xl text-left border-2 ${unlocked ? "" : "opacity-55"}" style="border-color:${active ? "var(--accent)" : "var(--card-border)"};"><div class="flex justify-between items-center gap-1"><span>${s.icon}</span><span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="${RARITY_STYLES[s.rarity]}">${s.rarity}</span></div><div class="text-xs font-bold t-main mt-1">${unlocked ? "" : "🔒 "}${s.name}</div><div class="text-[10px] t-muted leading-snug">${unlocked ? (active ? "✓ กำลังใช้งาน" : s.desc) : `เงื่อนไข: ${getAchTitle(s.reqAch)}`}</div></button>`; }).join("")}</div>
     <div class="text-xs font-extrabold t-main pt-2">✨ Shader &amp; Overlay FX (ล็อกทั้งหมด)</div>
@@ -4362,7 +4688,19 @@ function openCosmeticSheet() {
   );
 
   const body = document.getElementById("sheetBody");
-  body.querySelectorAll("[data-set-mode]").forEach((b) => b.addEventListener("click", () => { const p = getUserPrefs(); p.mode = b.getAttribute("data-set-mode"); saveUserPrefs(p); applyAppearance(); openCosmeticSheet(); }));
+  const modeTrack = body.querySelector("#cosmeticModeTrack");
+  const modePill = body.querySelector("#cosmeticModePill");
+  const curModeBtn = modeTrack?.querySelector(`[data-set-mode="${mode}"]`);
+  const prevModeBtn = prevMode && typeof prevMode === "string" ? modeTrack?.querySelector(`[data-set-mode="${prevMode}"]`) : null;
+  if (modeTrack && modePill && curModeBtn) {
+    if (prevModeBtn && prevMode !== mode) {
+      animateSplitPill(modePill, modeTrack, prevModeBtn, { instant: true });
+      requestAnimationFrame(() => animateSplitPill(modePill, modeTrack, curModeBtn));
+    } else {
+      animateSplitPill(modePill, modeTrack, curModeBtn, { instant: true });
+    }
+  }
+  body.querySelectorAll("[data-set-mode]").forEach((b) => b.addEventListener("click", () => { const p = getUserPrefs(); const oldMode = p.mode === "light" ? "light" : "dark"; p.mode = b.getAttribute("data-set-mode"); saveUserPrefs(p); applyAppearance(); openCosmeticSheet(oldMode); }));
   body.querySelectorAll("[data-pick-surface]").forEach((b) => b.addEventListener("click", () => { const sObj = SURFACE_OPTIONS.find((x) => x.id === b.getAttribute("data-pick-surface")); if (!sObj || !isCosmeticUnlocked(sObj.reqAch)) { playMicroSound("alert"); return showIsland(`ปลดล็อก ${sObj?.name} เมื่อทำ "${getAchTitle(sObj?.reqAch)}" สำเร็จ`, "🔒"); } const p = getUserPrefs(); p.surface = sObj.id; saveUserPrefs(p); playMicroSound("tap"); applyAppearance(); openCosmeticSheet(); }));
   body.querySelectorAll("[data-toggle-fx]").forEach((b) => b.addEventListener("click", () => { const fxObj = SHADER_FX_LIST.find((x) => x.key === b.getAttribute("data-toggle-fx")); if (!fxObj || !isCosmeticUnlocked(fxObj.reqAch)) { playMicroSound("alert"); return showIsland(`ปลดล็อก ${fxObj?.name} เมื่อทำ "${getAchTitle(fxObj?.reqAch)}" สำเร็จ`, "🔒"); } const p = getUserPrefs(); p.fx = p.fx || {}; p.fx[fxObj.key] = !p.fx[fxObj.key]; saveUserPrefs(p); playMicroSound("tap"); applyAppearance(); openCosmeticSheet(); }));
   body.querySelectorAll("[data-pick-frame]").forEach((b) => b.addEventListener("click", () => { const fObj = AVATAR_FRAMES.find((x) => x.id === b.getAttribute("data-pick-frame")); if (!fObj || !isCosmeticUnlocked(fObj.reqAch)) { playMicroSound("alert"); return showIsland(`ปลดล็อกกรอบนี้เมื่อทำ "${getAchTitle(fObj?.reqAch)}" สำเร็จ`, "🔒"); } const p = getUserPrefs(); p.avatarFrame = fObj.id; saveUserPrefs(p); playMicroSound("tap"); applyAppearance(); openCosmeticSheet(); }));
@@ -4432,65 +4770,72 @@ function openSlipOcrSheet() {
       }
     });
   });
-  body.querySelector("#saveAdvanceWithSlipBtn")?.addEventListener("click", async () => {
+  const advSaveBtn = body.querySelector("#saveAdvanceWithSlipBtn");
+  prepareSendMorphButton(advSaveBtn);
+  advSaveBtn?.addEventListener("click", async () => {
     const title = titleInput.value.trim() || "สำรองจ่ายทั่วไป";
     const amount = parseFloat(amtInput.value);
     const dateStr = dateInput.value.trim() || getThaiTodayStr();
     const timeStr = timeInput.value.trim() || getCurrentTimeStr();
-    if (!Number.isFinite(amount) || amount <= 0) return showIsland("กรุณากรอกยอดเงินให้ถูกต้องครับ", "⚠️");
-    const saveBtn = body.querySelector("#saveAdvanceWithSlipBtn");
-    saveBtn.disabled = true;
-    saveBtn.textContent = "⏳ กำลังบันทึก...";
+    if (!Number.isFinite(amount) || amount <= 0) {
+      playMicroSound("alert");
+      advSaveBtn.classList.remove("is-error");
+      void advSaveBtn.offsetWidth;
+      advSaveBtn.classList.add("is-error");
+      setTimeout(() => advSaveBtn.classList.remove("is-error"), 420);
+      return showIsland("กรุณากรอกยอดเงินให้ถูกต้องครับ", "⚠️");
+    }
     try {
-      if (pendingAdvEntry) {
-        await pendingAdvEntry.readyPromise;
-        uploadedSlipUrl = pendingAdvEntry.url || uploadedSlipUrl;
-      }
-      const fp = buildSlipFingerprint({
-        amount,
-        dateStr,
-        timeStr,
-        note: title,
-        imageHash: pendingAdvEntry?.imageHash || ""
-      });
-      const existingHashes = state.monthData?.slipHashes || [];
-      if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
-        playMicroSound("alert");
-        triggerHaptic([30, 40, 30]);
-        saveBtn.disabled = false;
-        saveBtn.textContent = "บันทึกยอดสำรองจ่าย ✓";
-        return showIsland("ตรวจพบสลิปหรือรายการซ้ำในเดือนนี้!", "🚫");
-      }
-      const advances = [
-        ...cleanList(state.monthData?.advances),
-        {
-          id: `adv_${Date.now()}`,
-          payerId: state.currentUserId,
-          title,
-          amount,
-          date: dateStr,
-          slipTime: timeStr,
-          category: pendingAdvEntry?.ocrCategory || "other",
-          slipUrl: uploadedSlipUrl,
-          url: uploadedSlipUrl,
-          splitWith: MEMBERS.map((m) => m.id)
+      const ok = await runSendMorph(advSaveBtn, async () => {
+        if (pendingAdvEntry) {
+          await pendingAdvEntry.readyPromise;
+          uploadedSlipUrl = pendingAdvEntry.url || uploadedSlipUrl;
         }
-      ];
-      const stats = { ...(state.globalData?.stats || {}) };
-      const uStat = getMemberStats(state.currentUserId);
-      uStat.advanceCount = (uStat.advanceCount || 0) + 1;
-      if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
-      stats[state.currentUserId] = uStat;
-      await Promise.all([
-        updateMonthField(state.monthKey, { advances, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }),
-        updateGlobalField({ stats })
-      ]);
+        const fp = buildSlipFingerprint({
+          amount,
+          dateStr,
+          timeStr,
+          note: title,
+          imageHash: pendingAdvEntry?.imageHash || ""
+        });
+        const existingHashes = state.monthData?.slipHashes || [];
+        if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
+          playMicroSound("alert");
+          triggerHaptic([30, 40, 30]);
+          showIsland("ตรวจพบสลิปหรือรายการซ้ำในเดือนนี้!", "🚫");
+          return false;
+        }
+        const advances = [
+          ...cleanList(state.monthData?.advances),
+          {
+            id: `adv_${Date.now()}`,
+            payerId: state.currentUserId,
+            title,
+            amount,
+            date: dateStr,
+            slipTime: timeStr,
+            category: pendingAdvEntry?.ocrCategory || "other",
+            slipUrl: uploadedSlipUrl,
+            url: uploadedSlipUrl,
+            splitWith: MEMBERS.map((m) => m.id)
+          }
+        ];
+        const stats = { ...(state.globalData?.stats || {}) };
+        const uStat = getMemberStats(state.currentUserId);
+        uStat.advanceCount = (uStat.advanceCount || 0) + 1;
+        if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
+        stats[state.currentUserId] = uStat;
+        await Promise.all([
+          updateMonthField(state.monthKey, { advances, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }),
+          updateGlobalField({ stats })
+        ]);
+        return true;
+      });
+      if (ok === false) return;
       playMicroSound("success"); spawnCelebration("confetti", 30); closeSheet();
       showIsland(`บันทึกสำรองจ่าย ${formatBaht(amount)} แล้ว`, "🧾");
     } catch (err) {
       console.error("save advance failed:", err);
-      saveBtn.disabled = false;
-      saveBtn.textContent = "บันทึกยอดสำรองจ่าย ✓";
       showIsland("บันทึกสำรองจ่ายไม่สำเร็จ กรุณาลองใหม่", "⚠️");
     }
   });
@@ -4653,9 +4998,16 @@ function openElectricConfigSheet() {
     }
   };
 
+  let elBaseModeInited = false;
   const syncBaseModeUI = () => {
     const isPct = draft.baseMode !== "amount";
-    baseModePill.style.transform = isPct ? "translateX(0%)" : "translateX(100%)";
+    animateSplitPill(
+      baseModePill,
+      baseModePill?.parentElement,
+      isPct ? baseModePctBtn : baseModeAmtBtn,
+      { instant: !elBaseModeInited }
+    );
+    elBaseModeInited = true;
     baseModePctBtn.style.color = isPct ? "var(--accent-text)" : "var(--text-sub)";
     baseModeAmtBtn.style.color = !isPct ? "var(--accent-text)" : "var(--text-sub)";
     basePctBox.classList.toggle("hidden", !isPct);
@@ -4949,28 +5301,45 @@ function renderTourStep() {
   }
 }
 
-function switchTab(tab) {
-  playMicroSound("tap");
+function syncDockPill(tab = state.currentTab, instant = false) {
+  const dockTrack = document.getElementById("bottomDock");
+  const dockPill = document.getElementById("dockActivePill");
+  const targetBtn = document.getElementById(`dock-${tab}`);
+  if (dockTrack && dockPill && targetBtn) {
+    animateSplitPill(dockPill, dockTrack, targetBtn, { instant });
+  }
+}
+
+function switchTab(tab, { instant = false } = {}) {
+  if (!instant) playMicroSound("tap");
   state.currentTab = tab;
   ["home", "bills", "fund", "fuel", "bank", "more"].forEach((t) => {
     document.getElementById(`view-${t}`)?.classList.toggle("hidden", t !== tab);
     const dock = document.getElementById(`dock-${t}`);
     if (dock) {
-      dock.style.background = t === tab ? "var(--accent-soft)" : "transparent";
+      dock.style.background = "transparent";
       dock.style.color = t === tab ? "var(--accent)" : "var(--text-sub)";
     }
   });
+  syncDockPill(tab, instant);
   if (tab === "fund") {
-    state.activeFundWeek = getDefaultWeekForMonth(state.monthKey);
+    const defWk = getDefaultWeekForMonth(state.monthKey);
+    state.activeFundWeek = defWk;
+    state.prevFundWeek = defWk;
     renderFundTab();
   } else if (tab === "fuel") {
-    state.activeFuelWeek = getDefaultWeekForMonth(state.monthKey);
+    const defWk = getDefaultWeekForMonth(state.monthKey);
+    state.activeFuelWeek = defWk;
+    state.prevFuelWeek = defWk;
     renderFuelTab();
   } else if (tab === "more") {
     renderMoreTab();
   }
   syncCardEffects();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (!instant) {
+    animateListCascade(document.getElementById(`view-${tab}`));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 }
 
 async function bindMonthSubscription() {
@@ -4978,7 +5347,9 @@ async function bindMonthSubscription() {
   state.monthKey = getCurrentMonthKey(state.monthOffset);
   const defWk = getDefaultWeekForMonth(state.monthKey);
   state.activeFundWeek = defWk;
+  state.prevFundWeek = defWk;
   state.activeFuelWeek = defWk;
+  state.prevFuelWeek = defWk;
   renderDateAndMonth();
   state.unsubMonth = await subscribeMonthData(state.monthKey, (data) => {
     state.monthData = data;
@@ -4987,13 +5358,52 @@ async function bindMonthSubscription() {
 }
 
 function bindEvents() {
-  document.querySelectorAll("#bottomDock [data-tab]").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab"))));
-  document.querySelectorAll("#view-fund [data-fund-tab]").forEach((btn) => btn.addEventListener("click", () => {
+  const selectFundSubTab = (ft) => {
+    if (!ft) return;
     playMicroSound("tap");
-    state.fundTab = btn.getAttribute("data-fund-tab");
-    if (state.fundTab === "weekly") state.activeFundWeek = getDefaultWeekForMonth(state.monthKey);
+    state.fundTab = ft;
+    if (state.fundTab === "weekly") {
+      const defWk = getDefaultWeekForMonth(state.monthKey);
+      state.activeFundWeek = defWk;
+      state.prevFundWeek = defWk;
+    }
     renderFundTab();
-  }));
+    animateListCascade(document.getElementById(`fundView-${state.fundTab}`));
+  };
+
+  document.querySelectorAll("#bottomDock [data-tab]").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab"))));
+  document.querySelectorAll("#view-fund [data-fund-tab]").forEach((btn) => btn.addEventListener("click", () => selectFundSubTab(btn.getAttribute("data-fund-tab"))));
+
+  // Finger-following drag + velocity snap on Bottom Dock and Fund 3-way tab bar (#motion=bottom-sheet-drag)
+  initDraggableTabBar(
+    document.getElementById("bottomDock"),
+    document.getElementById("dockActivePill"),
+    "[data-tab]",
+    (btn) => {
+      const targetTab = btn.getAttribute("data-tab");
+      if (targetTab && targetTab !== state.currentTab) switchTab(targetTab);
+    }
+  );
+  const fundSegPill = document.getElementById("fundSegPill");
+  if (fundSegPill?.parentElement) {
+    initDraggableTabBar(
+      fundSegPill.parentElement,
+      fundSegPill,
+      "[data-fund-tab]",
+      (btn) => {
+        const ft = btn.getAttribute("data-fund-tab");
+        if (ft && ft !== state.fundTab) selectFundSubTab(ft);
+      }
+    );
+  }
+
+  initSpringSheetGestures(
+    document.getElementById("sheetBackdrop"),
+    document.getElementById("sheetPanel"),
+    document.getElementById("sheetHandleArea"),
+    closeSheet
+  );
+  window.addEventListener("resize", () => syncDockPill(state.currentTab, true));
 
   document.getElementById("btnMemberPill")?.addEventListener("click", () => openIdentityModal(false));
   document.getElementById("moreIdentityBtn")?.addEventListener("click", () => openIdentityModal(false));
@@ -5011,7 +5421,7 @@ function bindEvents() {
     showIsland(`เปลี่ยนพื้นผิวเป็น ${next.name}`, next.icon);
   });
 
-  [document.getElementById("btnThemes"), document.getElementById("headerSurfacePill"), document.getElementById("homeActiveFxBadge"), document.getElementById("homeAvatarWrap"), document.getElementById("moreStudioBtn")].forEach((el) => el?.addEventListener("click", openCosmeticSheet));
+  [document.getElementById("btnThemes"), document.getElementById("headerSurfacePill"), document.getElementById("homeActiveFxBadge"), document.getElementById("homeAvatarWrap"), document.getElementById("moreStudioBtn")].forEach((el) => el?.addEventListener("click", () => openCosmeticSheet()));
   [document.getElementById("btnOpenAchFromHome"), document.getElementById("moreAchBtn")].forEach((el) => el?.addEventListener("click", openAchievementsSheet));
   [document.getElementById("btnGuide"), document.getElementById("moreTourBtn")].forEach((el) => el?.addEventListener("click", startTour));
 
@@ -5063,7 +5473,8 @@ async function bootstrap() {
   initFxCanvas();
   bindEvents();
   applyAppearance();
-  switchTab("home");
+  switchTab("home", { instant: true });
+  requestAnimationFrame(() => syncDockPill(state.currentTab, true));
 
   state.unsubGlobal = await subscribeHouseGlobal((gData) => {
     state.globalData = gData;
@@ -5078,6 +5489,8 @@ async function bootstrap() {
 
   setTimeout(() => {
     document.getElementById("splashScreen")?.classList.add("hide");
+    syncDockPill(state.currentTab, true);
+    animateListCascade(document.getElementById(`view-${state.currentTab}`));
     if (state.needsFirstTimeIdentity) openIdentityModal(true);
   }, 550);
 }

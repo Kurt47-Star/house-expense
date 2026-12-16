@@ -283,7 +283,126 @@ body[data-fx-scanline="1"]:not(.lite-mode) .fx-scanline-hud { display: block; }
 }
 .btn-accent:active { transform: scale(0.95); filter: brightness(1.06); }
 
-.seg-2, .seg-3 {
+/* ============================================================
+   4A. SEND MORPH BUTTON (Shrink -> Paper Plane -> Check Pop)
+   ============================================================ */
+.send-morph-slot {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  min-height: 46px;
+}
+.send-morph-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  width: 100%;
+  min-height: 46px;
+  transition:
+    width 0.3s cubic-bezier(0.65, 0, 0.35, 1),
+    border-radius 0.3s cubic-bezier(0.65, 0, 0.35, 1),
+    background 0.22s ease,
+    box-shadow 0.25s ease,
+    transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+  will-change: width, transform, border-radius;
+}
+.send-morph-btn .sm-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: opacity 0.14s ease, transform 0.18s ease;
+  white-space: nowrap;
+}
+.send-morph-btn .sm-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0;
+}
+.send-morph-btn.is-sending,
+.send-morph-btn.is-success {
+  width: 48px !important;
+  min-width: 48px !important;
+  height: 48px !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  border-radius: 9999px !important;
+  margin-left: auto;
+  margin-right: auto;
+}
+.send-morph-btn.is-sending .sm-label,
+.send-morph-btn.is-success .sm-label {
+  opacity: 0;
+  transform: scale(0.75);
+}
+.send-morph-btn.is-sending .sm-plane-stage {
+  opacity: 1;
+}
+.send-morph-btn.is-sending .sm-plane-svg {
+  animation: smPlaneFly 0.85s cubic-bezier(0.55, 0.05, 0.45, 0.95) infinite;
+}
+.send-morph-btn.is-sending .sm-trail-dot {
+  animation: smTrailPulse 0.85s ease-in-out infinite;
+}
+.send-morph-btn.is-sending .sm-trail-dot:nth-child(2) { animation-delay: 0.1s; }
+.send-morph-btn.is-sending .sm-trail-dot:nth-child(3) { animation-delay: 0.2s; }
+
+@keyframes smPlaneFly {
+  0%   { transform: translate(-2px, 2px) scale(0.86) rotate(-4deg); opacity: 0.85; }
+  20%  { transform: translate(-5px, 4px) scale(0.96) rotate(-10deg); opacity: 1; }
+  62%  { transform: translate(11px, -11px) scale(1.04) rotate(6deg); opacity: 0; }
+  63%  { transform: translate(-13px, 12px) scale(0.75) rotate(-6deg); opacity: 0; }
+  100% { transform: translate(-2px, 2px) scale(0.86) rotate(-4deg); opacity: 0.85; }
+}
+@keyframes smTrailPulse {
+  0%, 100% { opacity: 0.15; transform: scale(0.7); }
+  45% { opacity: 0.95; transform: scale(1.15); }
+}
+
+.send-morph-btn.is-success {
+  background: linear-gradient(135deg, #10b981, #34d399) !important;
+  color: #ffffff !important;
+  box-shadow: 0 8px 24px rgba(16, 185, 129, 0.45) !important;
+  animation: smSuccessPop 0.34s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+.send-morph-btn.is-success .sm-check-stage {
+  opacity: 1;
+}
+.send-morph-btn.is-success .sm-check-path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  animation: smCheckDraw 0.28s 0.08s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes smSuccessPop {
+  0%   { transform: scale(0.92); }
+  55%  { transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+@keyframes smCheckDraw {
+  to { stroke-dashoffset: 0; }
+}
+
+.send-morph-btn.is-error {
+  animation: smErrorShake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+@keyframes smErrorShake {
+  15%, 75% { transform: translateX(-5px); }
+  35%, 90% { transform: translateX(5px); }
+  55% { transform: translateX(-3px); }
+  100% { transform: translateX(0); }
+}
+
+/* ============================================================
+   4B. SEGMENTED CONTROLS & SPLIT-SPRING STRETCHING PILLS
+   ============================================================ */
+.seg-2, .seg-3, .seg-4 {
   position: relative;
   display: grid;
   padding: 4px;
@@ -293,8 +412,9 @@ body[data-fx-scanline="1"]:not(.lite-mode) .fx-scanline-hud { display: block; }
 }
 .seg-2 { grid-template-columns: repeat(2, 1fr); }
 .seg-3 { grid-template-columns: repeat(3, 1fr); }
+.seg-4 { grid-template-columns: repeat(4, 1fr); }
 
-.seg-2-pill, .seg-3-pill {
+.seg-2-pill, .seg-3-pill, .seg-4-pill, .split-pill {
   position: absolute;
   top: 4px; bottom: 4px; left: 4px;
   border-radius: 12px;
@@ -302,9 +422,18 @@ body[data-fx-scanline="1"]:not(.lite-mode) .fx-scanline-hud { display: block; }
   box-shadow: 0 4px 12px var(--accent-soft);
   transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
   z-index: 1;
+  pointer-events: none;
+  will-change: transform, width;
 }
 .seg-2-pill { width: calc(50% - 4px); }
 .seg-3-pill { width: calc(33.333% - 2.66px); }
+.seg-4-pill { width: calc(25% - 2px); }
+
+/* When driven by JS dual-spring (s-split), disable CSS transition so RAF drives smoothly */
+.split-pill-spring {
+  transition: none !important;
+  left: 0 !important;
+}
 
 .seg-btn {
   position: relative;
@@ -313,15 +442,253 @@ body[data-fx-scanline="1"]:not(.lite-mode) .fx-scanline-hud { display: block; }
   font-size: 12px;
   font-weight: 700;
   text-align: center;
-  transition: color 0.25s ease;
+  transition: color 0.22s ease;
   white-space: nowrap;
 }
 
-@keyframes sheetUp { from { transform: translateY(28px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
-.animate-sheet { animation: sheetUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+/* ============================================================
+   4C. BOTTOM DOCK STRETCHING PILL & BADGE POP
+   ============================================================ */
+#bottomDock {
+  position: relative;
+}
+#dockActivePill {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 0;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, width;
+}
+#bottomDock [data-tab] {
+  position: relative;
+  z-index: 1;
+  transition: color 0.22s ease, transform 0.15s ease;
+}
+.dock-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.dock-badge {
+  position: absolute;
+  top: -5px;
+  right: -9px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #ef4444, #f43f5e);
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 17px;
+  text-align: center;
+  border: 1.5px solid var(--card-solid);
+  box-shadow: 0 3px 10px rgba(244, 63, 94, 0.55);
+  pointer-events: none;
+  transform-origin: center;
+  opacity: 0;
+  transform: scale(0) rotate(-18deg);
+}
+.dock-badge.is-visible {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+.dock-badge.badge-pop-anim {
+  animation: badgePopSpring 0.38s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+@keyframes badgePopSpring {
+  0%   { opacity: 0; transform: scale(0) rotate(-18deg); }
+  52%  { opacity: 1; transform: scale(1.24) rotate(6deg); }
+  78%  { opacity: 1; transform: scale(0.94) rotate(-2deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+
+/* ============================================================
+   4D. SPRING BOTTOM SHEET & BACKDROP
+   ============================================================ */
+#sheetBackdrop {
+  opacity: 0;
+  transition: opacity 0.24s ease;
+}
+#sheetBackdrop.sheet-open {
+  opacity: 1;
+}
+#sheetBackdrop.sheet-closing {
+  opacity: 0;
+  transition: opacity 0.24s cubic-bezier(0.32, 0, 0.67, 0);
+}
+#sheetPanel {
+  transform: translateY(105%);
+  will-change: transform;
+  touch-action: pan-y;
+}
+#sheetBackdrop.sheet-open #sheetPanel {
+  transform: translateY(0px);
+}
+#sheetHandleArea {
+  touch-action: none;
+  cursor: grab;
+}
+#sheetHandleArea:active {
+  cursor: grabbing;
+}
+
+/* 41-point spring(260, 20, 1) approximation with ~8% overshoot for modal pop */
+@keyframes sheetUp {
+  0%   { transform: translateY(34px) scale(0.96); opacity: 0; }
+  62%  { transform: translateY(-4px) scale(1.015); opacity: 1; }
+  82%  { transform: translateY(1.5px) scale(0.996); opacity: 1; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+.animate-sheet { animation: sheetUp 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 
 @keyframes tabFadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 .stagger-in { animation: tabFadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
+
+/* ============================================================
+   4E. LIST CASCADE (#motion=list-cascade: Y -20 -> +3 -> 0, 60ms)
+   ============================================================ */
+@keyframes listCascadeDrop {
+  0% {
+    opacity: 0;
+    transform: translateY(-20px);
+    animation-timing-function: cubic-bezier(0.25, 1, 0.5, 1); /* easeOutQuart */
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(3px);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); /* easeInOut */
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0px);
+  }
+}
+.cascade-item {
+  opacity: 0;
+  animation: listCascadeDrop 640ms both;
+  animation-delay: var(--cascade-delay, 0ms);
+  will-change: transform, opacity;
+}
+
+/* ============================================================
+   4F. LIST TRIM COLLAPSE (#motion=list-trim-collapse)
+   ============================================================ */
+.trim-collapsing {
+  overflow: hidden !important;
+  pointer-events: none !important;
+  transform-origin: center center;
+  will-change: transform, opacity, height, margin, padding;
+}
+
+/* ============================================================
+   4G. DRAGGABLE TABS & BOTTOM SHEET DETENT FEEDBACK
+   ============================================================ */
+#bottomDock,
+.seg-2, .seg-3, .seg-4 {
+  touch-action: pan-y;
+}
+#bottomDock.is-dragging,
+.seg-2.is-dragging, .seg-3.is-dragging, .seg-4.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+#sheetBackdrop.is-dragging {
+  transition: none !important;
+}
+
+/* ============================================================
+   4H. IN-PAGE BADGE SPOTLIGHT ('!')
+   ============================================================ */
+.action-target-btn {
+  position: relative !important;
+  overflow: visible !important;
+  animation: actionRingPulse 1.9s ease-in-out infinite;
+}
+.action-target-card {
+  position: relative;
+  border-color: rgba(244, 63, 94, 0.55) !important;
+  box-shadow: 0 0 0 1px rgba(244, 63, 94, 0.35), 0 8px 22px rgba(244, 63, 94, 0.14) !important;
+}
+.action-pin-badge {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #ef4444, #f43f5e);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  border: 1.5px solid var(--card-solid);
+  box-shadow: 0 3px 10px rgba(244, 63, 94, 0.55);
+  pointer-events: none;
+  transform-origin: center;
+  animation: badgePopSpring 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+.action-subtab-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  margin-left: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #ef4444, #f43f5e);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+  vertical-align: middle;
+  box-shadow: 0 2px 6px rgba(244, 63, 94, 0.5);
+  animation: badgePopSpring 0.38s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+.action-spotlight-flash {
+  animation: actionFlashBounce 0.72s cubic-bezier(0.34, 1.56, 0.64, 1) !important;
+}
+@keyframes actionRingPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.50), 0 6px 18px var(--accent-soft); }
+  55%      { box-shadow: 0 0 0 6px rgba(244, 63, 94, 0), 0 8px 22px var(--accent-soft); }
+}
+@keyframes actionFlashBounce {
+  0%   { transform: scale(1); }
+  35%  { transform: scale(1.045); box-shadow: 0 0 0 6px rgba(244, 63, 94, 0.42); }
+  70%  { transform: scale(0.985); }
+  100% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .send-morph-btn,
+  .send-morph-btn.is-sending .sm-plane-svg,
+  .send-morph-btn.is-success,
+  .dock-badge.badge-pop-anim,
+  .animate-sheet,
+  .stagger-in,
+  .cascade-item,
+  .action-target-btn,
+  .action-pin-badge,
+  .action-subtab-dot,
+  .action-spotlight-flash {
+    animation: none !important;
+    transition-duration: 0.08s !important;
+    opacity: 1 !important;
+  }
+}
 
 /* ============================================================
    5. ANIMATED FUEL TANK (WAVE + BUBBLES + SPARKLES + GLOW)
