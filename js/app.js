@@ -16,7 +16,8 @@ import {
   deleteFundWithdrawal,
   saveElectricConfig,
   getMonthElectricConfig,
-  HOUSE_PROMPTPAY_ID
+  HOUSE_PROMPTPAY_ID,
+  DEFAULT_BILL_DUE_DAYS
 } from "./firebase.js";
 import {
   BILL_CATEGORIES,
@@ -1594,6 +1595,41 @@ function renderHomeTab() {
     });
   }
 
+  // Upcoming Bill Due Reminder Card on Home (within 7 days or overdue unpaid)
+  const billDueCard = document.getElementById("homeBillDueCard");
+  if (billDueCard) {
+    const dueAlerts = getUpcomingBillDueAlerts(state.monthData, state.globalData, state.currentUserId);
+    if (dueAlerts.length === 0) {
+      billDueCard.classList.add("hidden");
+      billDueCard.innerHTML = "";
+    } else {
+      const hasUrgent = dueAlerts.some((a) => a.isOverdue || a.daysLeft <= 2);
+      billDueCard.classList.remove("hidden");
+      billDueCard.style.borderColor = hasUrgent ? "rgba(251, 113, 133, 0.55)" : "rgba(251, 191, 36, 0.45)";
+      billDueCard.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-extrabold ${hasUrgent ? "t-danger" : "t-warning"}">⏰ ใกล้ครบกำหนดจ่ายบิล</span>
+          <span class="text-[10px] font-bold px-2 py-0.5 rounded-full apple-sub t-accent">${dueAlerts.length} รายการ</span>
+        </div>
+        <div class="space-y-1.5">
+          ${dueAlerts.map((a) => `
+            <div class="apple-sub rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background: ${BILL_COLORS[a.key]};"></span>
+                <div class="min-w-0">
+                  <div class="text-xs font-bold t-main truncate">${a.label}${a.share > 0 ? ` • ${formatBaht(a.share)}` : ""}</div>
+                  <div class="text-[10px] t-muted">จ่ายภายในวันที่ ${a.dueDay}${a.isNextMonth ? " (เดือนหน้า)" : " ของเดือนนี้"}</div>
+                </div>
+              </div>
+              <span class="text-[10px] font-extrabold px-2 py-1 rounded-lg flex-shrink-0 ${a.isOverdue || a.daysLeft === 0 ? "t-danger" : "t-warning"}" style="background: ${a.isOverdue || a.daysLeft === 0 ? "rgba(251, 113, 133, 0.16)" : "rgba(251, 191, 36, 0.16)"};">${a.statusText}</span>
+            </div>`).join("")}
+        </div>
+        <button id="homeDueJumpBillsBtn" type="button" class="w-full py-2 rounded-xl text-[11px] font-bold apple-sub t-accent active:scale-95 transition">ไปหน้าบิลบ้านเพื่อจ่าย ›</button>
+      `;
+      billDueCard.querySelector("#homeDueJumpBillsBtn")?.addEventListener("click", () => switchTab("bills"));
+    }
+  }
+
   // Weekly Shared Fund Card on Home: ALWAYS show balance + immediate unpaid prompt for current week
   const df = computeDepositDrivenFund(state.monthData);
   const me = getActiveMember();
@@ -1679,6 +1715,88 @@ function renderHomeTab() {
   }
 }
 
+function getBillDueDays(globalData = state.globalData) {
+  return {
+    ...DEFAULT_BILL_DUE_DAYS,
+    ...(globalData?.billDueDays || {})
+  };
+}
+
+function getUpcomingBillDueAlerts(monthData, globalData, memberId, now = new Date()) {
+  const dueDays = getBillDueDays(globalData);
+  const billsSummary = monthData ? calculateBillsSummary(monthData) : null;
+  const myBillRow = billsSummary?.memberStatus?.find((x) => x.member.id === memberId);
+
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const today = new Date(y, m, now.getDate());
+  const daysInCurMonth = new Date(y, m + 1, 0).getDate();
+  const daysInNextMonth = new Date(y, m + 2, 0).getDate();
+  const isViewingCurrentMonth = state.monthKey === getCurrentMonthKey(0);
+
+  const alerts = [];
+  BILL_CATEGORIES.forEach((cat) => {
+    const dueDay = Number(dueDays[cat.key]) || 0;
+    if (dueDay < 1 || dueDay > 31) return;
+
+    const myPaid = isViewingCurrentMonth ? Boolean(myBillRow?.categories?.[cat.key]) : false;
+    const myShare = isViewingCurrentMonth ? (Number(myBillRow?.categoryShares?.[cat.key]) || 0) : 0;
+
+    const curDueDate = new Date(y, m, Math.min(dueDay, daysInCurMonth));
+    const diffCur = Math.round((curDueDate - today) / 86400000);
+
+    if (diffCur >= 0 && diffCur <= 7) {
+      if (!myPaid) {
+        alerts.push({
+          key: cat.key,
+          label: cat.label,
+          dueDay,
+          daysLeft: diffCur,
+          isOverdue: false,
+          isNextMonth: false,
+          share: myShare,
+          statusText: diffCur === 0 ? "ครบกำหนดวันนี้!" : `อีก ${diffCur} วัน`
+        });
+      }
+      return;
+    }
+
+    if (diffCur < 0) {
+      if (!myPaid && myShare > 0) {
+        alerts.push({
+          key: cat.key,
+          label: cat.label,
+          dueDay,
+          daysLeft: diffCur,
+          isOverdue: true,
+          isNextMonth: false,
+          share: myShare,
+          statusText: `เลยกำหนด ${Math.abs(diffCur)} วัน`
+        });
+        return;
+      }
+
+      const nextDueDate = new Date(y, m + 1, Math.min(dueDay, daysInNextMonth));
+      const diffNext = Math.round((nextDueDate - today) / 86400000);
+      if (diffNext >= 1 && diffNext <= 7) {
+        alerts.push({
+          key: cat.key,
+          label: cat.label,
+          dueDay,
+          daysLeft: diffNext,
+          isOverdue: false,
+          isNextMonth: true,
+          share: 0,
+          statusText: `อีก ${diffNext} วัน`
+        });
+      }
+    }
+  });
+
+  alerts.sort((a, b) => a.daysLeft - b.daysLeft);
+  return alerts;
+}
+
 // --- TAB 2: BILLS (CLEAN RESIDENT VIEW — SETTINGS MOVED TO SETTINGS TAB) ---
 function renderBillsTab() {
   const summary = calculateBillsSummary(state.monthData);
@@ -1689,6 +1807,7 @@ function renderBillsTab() {
   const netPaidToVendor = Boolean(payouts.internet?.paid);
   const allVendorPaid = BILL_CATEGORIES.every((c) => summary.perCategory[c.key].total <= 0 || Boolean(payouts[c.key]?.paid));
   const rollover = state.monthData?.internetRollover || { enabled: false, prevAmount: 0, currentAmount: summary.perCategory.internet.total, prevLabel: "พ.ย.", dueDay: 28 };
+  const dueDays = getBillDueDays();
 
   if (elSplit.enabled && myBillStatus) {
     document.getElementById("billsPerPersonHero").innerHTML = `${formatBaht(myBillStatus.totalDue)} <span class="text-sm font-semibold t-accent">(${me.name})</span>`;
@@ -1706,11 +1825,15 @@ function renderBillsTab() {
       lbl = `ค่าไฟ (${formatWeight(myBillStatus.electricDetail.weight)})`;
       displayAmt = myBillStatus.electricDetail.amount;
     }
+    const dueDay = Number(dueDays[cat.key]) || 0;
     return `
       <div class="apple-sub rounded-2xl p-2.5 flex items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 min-w-0">
           <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background: ${BILL_COLORS[cat.key]};"></span>
-          <span class="text-[11px] font-semibold t-main truncate">${lbl}</span>
+          <div class="min-w-0">
+            <div class="text-[11px] font-semibold t-main truncate">${lbl}</div>
+            ${dueDay > 0 ? `<div class="text-[9px] t-muted">ภายในวันที่ ${dueDay}</div>` : ""}
+          </div>
         </div>
         <span class="text-xs font-extrabold t-accent flex-shrink-0">${formatBaht(displayAmt)}</span>
       </div>`;
@@ -4915,10 +5038,27 @@ function openSlipOcrSheet() {
 function openEditBillsSheet() {
   playMicroSound("tap");
   const b = state.monthData?.bills || {};
+  const dueDays = getBillDueDays();
   const elCfg = normalizeElectricConfig(state.monthData?.electricConfig, MEMBERS, state.monthKey);
   openSheet(
     "✏️ ตั้งยอดบิลประจำเดือน",
-    `${BILL_CATEGORIES.map((c) => `<div><label class="text-[11px] t-muted">${c.label} (บาท)</label><input id="billInput_${c.key}" type="number" inputmode="decimal" step="0.01" min="0" class="w-full apple-sub rounded-xl px-3 py-2 text-sm t-main outline-none mt-1" value="${Number(b[c.key]) || 0}" /></div>`).join("")}
+    `<div class="space-y-2.5">
+      ${BILL_CATEGORIES.map((c) => `
+        <div class="grid grid-cols-12 gap-2 items-end">
+          <div class="col-span-7">
+            <label class="text-[11px] font-semibold t-muted flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full" style="background: ${BILL_COLORS[c.key]};"></span>
+              ${c.label} (บาท)
+            </label>
+            <input id="billInput_${c.key}" type="number" inputmode="decimal" step="0.01" min="0" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-main outline-none mt-1" value="${Number(b[c.key]) || 0}" />
+          </div>
+          <div class="col-span-5">
+            <label class="text-[11px] font-semibold t-muted">จ่ายภายในวันที่</label>
+            <input id="billDueInput_${c.key}" type="number" inputmode="numeric" min="0" max="31" placeholder="1-31" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-accent text-center outline-none mt-1" value="${Number(dueDays[c.key]) || 0}" />
+          </div>
+        </div>`).join("")}
+      <div class="text-[10px] t-muted px-0.5">⏰ ระบบจะแจ้งเตือนล่วงหน้า 7 วันบนหน้าหลักทุกเดือนตามวันที่ตั้งไว้ (ใส่ 0 เพื่อปิดแจ้งเตือนหมวดนั้น)</div>
+    </div>
     <div class="apple-sub rounded-2xl p-3 flex items-center justify-between gap-2">
       <div class="min-w-0">
         <div class="text-xs font-bold t-warning">⚡ โหมดค่าไฟ Dynamic (${state.monthKey})</div>
@@ -4926,20 +5066,37 @@ function openEditBillsSheet() {
       </div>
       <button id="editBillsOpenElectricBtn" type="button" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-warning flex-shrink-0">⚙️ ตั้งค่า Weight</button>
     </div>
-    <button id="saveBillsBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold mt-2">บันทึกยอดบิล ✓</button>`
+    <button id="saveBillsBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold mt-2">บันทึกยอดบิล &amp; วันครบกำหนด ✓</button>`,
+    `เดือน ${formatMonthLabel(state.monthKey)} • วันครบกำหนดใช้กับทุกเดือน`
   );
   BILL_CATEGORIES.forEach((c) => {
     const inp = document.getElementById(`billInput_${c.key}`);
     inp?.addEventListener("focus", () => inp.select());
+    const dueInp = document.getElementById(`billDueInput_${c.key}`);
+    dueInp?.addEventListener("focus", () => dueInp.select());
   });
   document.getElementById("editBillsOpenElectricBtn")?.addEventListener("click", openElectricConfigSheet);
-  document.getElementById("saveBillsBtn")?.addEventListener("click", async () => {
+  const saveBillsBtn = document.getElementById("saveBillsBtn");
+  prepareSendMorphButton(saveBillsBtn);
+  saveBillsBtn?.addEventListener("click", async () => {
     const nextBills = { ...b };
-    BILL_CATEGORIES.forEach((c) => { nextBills[c.key] = Math.max(0, parseFloat(document.getElementById(`billInput_${c.key}`).value) || 0); });
-    playMicroSound("success"); closeSheet();
+    const nextDueDays = { ...dueDays };
+    BILL_CATEGORIES.forEach((c) => {
+      nextBills[c.key] = Math.max(0, parseFloat(document.getElementById(`billInput_${c.key}`).value) || 0);
+      const rawDay = Math.floor(Number(document.getElementById(`billDueInput_${c.key}`).value) || 0);
+      nextDueDays[c.key] = rawDay <= 0 ? 0 : Math.min(31, rawDay);
+    });
     try {
-      await updateMonthField(state.monthKey, { bills: nextBills });
-      showIsland("อัปเดตยอดบิลเรียบร้อย", "🧾");
+      await runSendMorph(saveBillsBtn, async () => {
+        await Promise.all([
+          updateMonthField(state.monthKey, { bills: nextBills }),
+          updateGlobalField({ billDueDays: nextDueDays })
+        ]);
+        return true;
+      });
+      playMicroSound("success");
+      closeSheet();
+      showIsland("อัปเดตยอดบิล & วันครบกำหนดเรียบร้อย", "🧾");
     } catch (err) {
       console.error("update bills failed:", err);
       showIsland("บันทึกยอดบิลไม่สำเร็จ กรุณาลองใหม่", "⚠️");

@@ -113,6 +113,13 @@ export function createDefaultMonthData(monthKey) {
   };
 }
 
+export const DEFAULT_BILL_DUE_DAYS = {
+  rent: 5,
+  water: 15,
+  electric: 15,
+  internet: 28
+};
+
 export function createDefaultGlobalData() {
   const stats = {};
   MEMBERS.forEach((m) => {
@@ -121,6 +128,7 @@ export function createDefaultGlobalData() {
   return {
     routines: DEFAULT_ROUTINES,
     stats,
+    billDueDays: { ...DEFAULT_BILL_DUE_DAYS },
     bankInfo: {
       landlordName: "นางอุษณีย์ คูสกุลรัตน์",
       landlordBank: "กรุงศรี",
@@ -491,6 +499,7 @@ export async function subscribeHouseGlobal(onChange) {
     onChange({
       routines: Array.isArray(raw.routines) && raw.routines.length > 0 ? raw.routines : base.routines,
       stats: mergedStats,
+      billDueDays: { ...base.billDueDays, ...(raw.billDueDays || {}) },
       bankInfo: { ...base.bankInfo, ...(raw.bankInfo || {}) }
     });
   });
