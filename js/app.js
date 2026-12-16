@@ -433,7 +433,13 @@ function computeDepositDrivenFund(monthData) {
     (d) => d.purpose !== "settle" && (Number(d.amount) > 0 || getDepositSlips(d).length > 0)
   );
   const withdrawals = cleanList(monthData?.fundWithdrawals).filter((w) => Number(w.amount) > 0);
-  const totalWithdrawals = Math.round(withdrawals.reduce((s, w) => s + Number(w.amount || 0), 0) * 100) / 100;
+  const fundReimbursements = cleanList(monthData?.settlements).filter(
+    (s) => s.fromId === "fund" && s.deductFromFund && Number(s.amount) > 0
+  );
+  const totalWithdrawals = Math.round(
+    (withdrawals.reduce((s, w) => s + Number(w.amount || 0), 0) +
+      fundReimbursements.reduce((s, r) => s + Number(r.amount || 0), 0)) * 100
+  ) / 100;
 
   const byMember = {};
   MEMBERS.forEach((m) => { byMember[m.id] = { total: 0, deposits: [] }; });
@@ -1194,18 +1200,20 @@ function describeTransactionForDelete(type, txId) {
       { label: "จำนวนเงิน", value: formatBaht(item?.amount || 0) },
       { label: "วันที่", value: item?.date || "-" }
     );
-    impactText = `⚠️ ผลกระทบ: ยอดสำรองจ่าย ${formatBaht(item?.amount || 0)} จะถูกลบออก และยอดที่เพื่อนต้องโอนคืนจะถูกคำนวณใหม่ทันที`;
+    impactText = `⚠️ ผลกระทบ: ยอดสำรองจ่าย ${formatBaht(item?.amount || 0)} จะถูกลบออก และยอดที่ต้องคืนจากกองกลางจะถูกคำนวณใหม่ทันที`;
   } else if (type === "settlement") {
     const item = cleanList(state.monthData?.settlements).find((x) => x.id === txId);
-    title = "ยืนยันลบรายการโอนคืนยอดสำรองจ่าย";
-    summary = "ระบบกำลังจะลบรายการโอนคืนยอดสำรองจ่ายนี้";
+    title = "ยืนยันลบรายการคืนเงินสำรองจ่าย";
+    summary = "ระบบกำลังจะลบรายการคืนเงินสำรองจ่ายจากกองกลางนี้";
     details.push(
-      { label: "ประเภท", value: "⚖️ โอนคืนยอดสำรองจ่าย" },
+      { label: "ประเภท", value: "🏦 คืนสำรองจ่ายจากกองกลาง" },
       { label: "รายละเอียด", value: item?.note || "-" },
       { label: "จำนวนเงิน", value: formatBaht(item?.amount || 0) },
       { label: "วันที่", value: item?.date || "-" }
     );
-    impactText = `⚠️ ผลกระทบ: ยอดเคลียร์คืน ${formatBaht(item?.amount || 0)} จะถูกยกเลิกและกลับมาค้างเคลียร์ตามเดิม`;
+    impactText = item?.deductFromFund
+      ? `⚠️ ผลกระทบ: ยอดคืนเงิน ${formatBaht(item?.amount || 0)} จะถูกคืนกลับเข้ายอดกองกลาง และกลับมาค้างคืนให้ผู้สำรองจ่ายตามเดิม`
+      : `⚠️ ผลกระทบ: ยอดเคลียร์คืน ${formatBaht(item?.amount || 0)} จะถูกยกเลิกและกลับมาค้างเคลียร์ตามเดิม`;
   } else if (type === "fuel") {
     const [wkStr, memberId] = String(txId).split("::");
     const p = state.monthData?.fuelRounds?.[wkStr]?.paidMembers?.[memberId];
@@ -1955,11 +1963,12 @@ function renderFundTab() {
   });
 
   const stBox = document.getElementById("fundView-settle");
+  const reimbList = settle.reimbursements || settle.transfers || [];
   stBox.innerHTML = `
     <div class="hero-card p-4 space-y-2.5">
       <div>
-        <div class="text-xs font-bold t-accent">⚖️ เคลียร์ยอดสำรองจ่าย</div>
-        <div class="text-[11px] t-muted mt-0.5">รวมสำรองจ่ายเดือนนี้ ${formatBaht(settle.totalAdvances)}</div>
+        <div class="text-xs font-bold t-accent">⚖️ เคลียร์ยอดสำรองจ่าย (คืนจากกองกลาง)</div>
+        <div class="text-[11px] t-muted mt-0.5">รวมสำรองจ่ายเดือนนี้ ${formatBaht(settle.totalAdvances)} • กองกลางคงเหลือ <strong class="${df.netBalance > 0 ? "t-success" : "t-danger"}">${formatBaht(df.netBalance)}</strong></div>
       </div>
       <div class="grid grid-cols-2 gap-2">
         <button id="openFundWithdrawBtn2" type="button" class="apple-sub py-2.5 px-2 rounded-xl text-xs font-bold t-accent">💸 เบิกกองกลาง</button>
@@ -1967,19 +1976,20 @@ function renderFundTab() {
       </div>
     </div>
     <div class="space-y-2">
-      ${settle.transfers.length === 0
-        ? `<div class="glass-card p-4 text-center text-xs font-bold t-success">✨ ไม่มียอดค้างเคลียร์เดือนนี้</div>`
-        : settle.transfers.map((t) => {
-          const isMyOwed = t.from.id === state.currentUserId;
+      ${reimbList.length === 0
+        ? `<div class="glass-card p-4 text-center text-xs font-bold t-success">✨ ไม่มียอดค้างคืนสำรองจ่ายเดือนนี้</div>`
+        : reimbList.map((r) => {
+          const isMe = r.to.id === state.currentUserId;
+          const itemTitles = (r.items || []).map((a) => a.title).filter(Boolean).slice(0, 3).join(", ");
+          const paidPartText = r.totalReimbursed > 0 ? ` • คืนแล้ว ${formatBaht(r.totalReimbursed)}` : "";
           return `
-          <div class="glass-card p-3.5 flex items-center justify-between gap-2 ${isMyOwed ? "my-card-highlight action-target-card" : ""}">
-            <div>
-              <div class="text-sm font-extrabold t-main">${t.from.emoji} ${t.from.name} ➔ ${t.to.emoji} ${t.to.name}</div>
-              <div class="text-base font-black t-warning mt-0.5">${formatBaht(t.amount)}</div>
+          <div class="glass-card p-3.5 flex items-center justify-between gap-2.5 ${isMe ? "my-card-highlight" : ""}">
+            <div class="min-w-0 flex-1">
+              <div class="text-sm font-extrabold t-main truncate">${r.to.emoji} ${r.to.name} <span class="text-[11px] font-semibold t-muted">ต้องได้คืนจากกองกลาง</span></div>
+              <div class="text-lg font-black t-warning mt-0.5">${formatBaht(r.amount)}</div>
+              ${itemTitles || paidPartText ? `<div class="text-[10px] t-muted truncate mt-0.5">${escapeHtml(itemTitles)}${paidPartText}</div>` : ""}
             </div>
-            ${isMyOwed
-              ? `<div class="relative flex-shrink-0"><button type="button" data-settle-sheet="${t.from.id}|${t.to.id}|${t.amount}" class="btn-accent action-target-btn px-3 py-2 rounded-xl text-xs font-bold">โอนคืน</button><span class="action-pin-badge">!</span></div>`
-              : `<button type="button" data-settle-sheet="${t.from.id}|${t.to.id}|${t.amount}" class="btn-accent px-3 py-2 rounded-xl text-xs font-bold">โอนคืน</button>`}
+            <button type="button" data-settle-sheet="fund|${r.to.id}|${r.amount}" class="btn-accent px-3 py-2 rounded-xl text-xs font-bold flex-shrink-0">🏦 คืนจากกองกลาง</button>
           </div>`;
         }).join("")}
     </div>
@@ -2050,12 +2060,22 @@ function renderFundTab() {
   });
   cleanList(state.monthData.advances).forEach((a) => {
     const m = getMemberById(a.payerId);
-    historyItems.push({ id: a.id, type: "advance", icon: "🛒", title: `${a.title || "ค่าใช้จ่าย"}`, sub: `${m.emoji} ${m.name} • ${a.date || "-"}`, amountText: `-${formatBaht(a.amount)}`, amountCls: "t-danger", slipUrl: a.slipUrl || a.url || "" });
+    historyItems.push({ id: a.id, type: "advance", icon: "🛒", title: `สำรองจ่าย • ${a.title || "ค่าใช้จ่าย"}`, sub: `${m.emoji} ${m.name} • ${a.date || "-"}`, amountText: formatBaht(a.amount), amountCls: "t-warning", slipUrl: a.slipUrl || a.url || "" });
   });
   cleanList(state.monthData.settlements).forEach((s) => {
-    const fromM = getMemberById(s.fromId);
+    const isFromFund = s.fromId === "fund";
+    const fromLabel = isFromFund ? "กองกลาง" : (s.fromLabel || getMemberById(s.fromId).name);
     const toM = getMemberById(s.toId);
-    historyItems.push({ id: s.id, type: "settlement", icon: "⚖️", title: s.note || `${s.fromLabel || fromM.name} ➔ ${s.toLabel || toM.name}`, sub: `${s.date || "-"}`, amountText: formatBaht(s.amount), amountCls: "t-warning", slipUrl: s.slipUrl || s.url || "" });
+    historyItems.push({
+      id: s.id,
+      type: "settlement",
+      icon: isFromFund ? "🏦" : "⚖️",
+      title: s.note || `${fromLabel} ➔ ${s.toLabel || toM.name}`,
+      sub: `${s.date || "-"}${s.slipTime ? ` ${s.slipTime}` : ""}`,
+      amountText: isFromFund ? `-${formatBaht(s.amount)}` : formatBaht(s.amount),
+      amountCls: isFromFund ? "t-danger" : "t-warning",
+      slipUrl: s.slipUrl || s.url || ""
+    });
   });
 
   const histEl = document.getElementById("fundHistoryList");
@@ -4526,22 +4546,50 @@ function openMemberFundSlipsSheet(memberId, weekNum) {
 
 function openSettlementPaySheet(fromId, toId, amount) {
   playMicroSound("tap");
-  const fromM = getMemberById(fromId);
   const toM = getMemberById(toId);
+  const df = computeDepositDrivenFund(state.monthData);
+  const fundBalance = Math.max(0, df.netBalance);
+  const defaultPay = Math.round((Number(amount) || 0) * 100) / 100;
   let uploadedSlipUrl = "";
   let pendingStEntry = null;
+
   openSheet(
-    "⚖️ โอนเคลียร์ยอด & แนบสลิป",
-    `<div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between"><div><div class="text-xs font-bold t-main">${fromM.emoji} ${fromM.name} ➔ ${toM.emoji} ${toM.name}</div><div class="text-[10px] t-muted">ยอดโอนคืนสำรองจ่าย</div></div><div class="text-xl font-black t-warning">${formatBaht(amount)}</div></div>
-    <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5"><div id="stQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div><div class="min-w-0 flex-1 space-y-1"><div class="text-xs font-bold t-main">📱 PromptPay QR</div><div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${HOUSE_PROMPTPAY_ID}</strong></div><button id="stCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลข</button></div></div>
-    <input id="stSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
-    <div id="stOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
-    <img id="stSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" />
-    <button id="stConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนคืนแล้ว</button>`
+    "🏦 คืนเงินสำรองจ่ายจากกองกลาง",
+    `<div class="apple-sub rounded-2xl p-3.5 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-bold t-main">🏦 กองกลาง ➔ ${toM.emoji} ${toM.name}</div>
+          <div class="text-[10px] t-muted">ยอดค้างคืนทั้งหมด ${formatBaht(defaultPay)}</div>
+        </div>
+        <div class="text-right">
+          <div class="text-[10px] t-muted">กองกลางคงเหลือ</div>
+          <div class="text-sm font-black ${df.netBalance >= defaultPay ? "t-success" : "t-warning"}">${formatBaht(df.netBalance)}</div>
+        </div>
+      </div>
+      <div class="pt-1 border-t space-y-1.5" style="border-color: var(--card-border);">
+        <label class="block text-[11px] font-bold t-muted">ยอดที่โอนคืนรอบนี้ (บาท):</label>
+        <input id="stAmtInput" type="number" step="0.01" value="${defaultPay}" class="w-full apple-sub rounded-xl px-3 py-2 text-base font-black t-warning outline-none" />
+        ${fundBalance > 0 && fundBalance < defaultPay
+          ? `<button id="stUseFundBalBtn" type="button" class="px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">💡 คืนเท่าที่มีในกองกลาง (${formatBaht(fundBalance)})</button>`
+          : ""}
+      </div>
+    </div>
+    <div class="space-y-1.5">
+      <label class="block text-[11px] font-bold t-muted">📎 แนบสลิปโอนคืนจากบัญชีกองกลาง (ถ้ามี):</label>
+      <input id="stSlipInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2 text-xs t-main" />
+      <div id="stOcrStatus" class="text-[11px] t-accent font-semibold hidden"></div>
+      <img id="stSlipPreview" alt="สลิป" class="hidden max-h-36 rounded-2xl mx-auto border" style="border-color: var(--card-border);" />
+    </div>
+    <button id="stConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันคืนจากกองกลาง</button>`,
+    `ผู้รับคืน: ${toM.emoji} ${toM.name} • หักจากยอดกองกลางอัตโนมัติ`
   );
   const body = document.getElementById("sheetBody");
-  setTimeout(() => renderPromptPayQr(body.querySelector("#stQrCanvas"), amount), 40);
-  body.querySelector("#stCopyPpBtn").addEventListener("click", copyPromptPayId);
+  const amtInput = body.querySelector("#stAmtInput");
+  amtInput.addEventListener("focus", () => amtInput.select());
+  body.querySelector("#stUseFundBalBtn")?.addEventListener("click", () => {
+    playMicroSound("tap");
+    amtInput.value = fundBalance;
+  });
   body.querySelector("#stSlipInput").addEventListener("change", (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -4557,6 +4605,9 @@ function openSettlementPaySheet(fromId, toId, amount) {
           imgEl.classList.remove("hidden");
         }
         if (ent.uploadDone) uploadedSlipUrl = ent.url;
+        if (ent.ocrDone && ent.ocrAmount > 0) {
+          amtInput.value = ent.ocrAmount;
+        }
         statusEl.innerHTML = `<div class="${ent.uploadDone ? "t-success" : "t-accent"}">${ent.uploadDone ? "✅ อัปโหลดสลิปพร้อมบันทึก" : "⏳ กำลังอัปโหลดสลิป..."}</div>${formatSlipOcrBadgesHtml(ent)}`;
       }
     });
@@ -4564,6 +4615,15 @@ function openSettlementPaySheet(fromId, toId, amount) {
   const confirmBtn = body.querySelector("#stConfirmBtn");
   prepareSendMorphButton(confirmBtn);
   confirmBtn.addEventListener("click", async () => {
+    const payAmt = Math.round((parseFloat(amtInput.value) || 0) * 100) / 100;
+    if (!Number.isFinite(payAmt) || payAmt <= 0) {
+      playMicroSound("alert");
+      confirmBtn.classList.remove("is-error");
+      void confirmBtn.offsetWidth;
+      confirmBtn.classList.add("is-error");
+      setTimeout(() => confirmBtn.classList.remove("is-error"), 420);
+      return showIsland("กรุณากรอกยอดเงินที่คืนให้ถูกต้อง", "⚠️");
+    }
     try {
       const ok = await runSendMorph(confirmBtn, async () => {
         if (pendingStEntry) {
@@ -4574,12 +4634,15 @@ function openSettlementPaySheet(fromId, toId, amount) {
           ...cleanList(state.monthData?.settlements),
           {
             id: `st_${Date.now()}`,
-            fromId,
+            fromId: "fund",
             toId,
-            fromLabel: fromM.name,
+            fromLabel: "กองกลาง",
             toLabel: toM.name,
-            note: pendingStEntry?.ocrDetail ? `${fromM.name} โอนคืนให้ ${toM.name} (${pendingStEntry.ocrDetail})` : `${fromM.name} โอนคืนให้ ${toM.name}`,
-            amount,
+            deductFromFund: true,
+            note: pendingStEntry?.ocrDetail
+              ? `กองกลางโอนคืนให้ ${toM.name} (${pendingStEntry.ocrDetail})`
+              : `กองกลางโอนคืนสำรองจ่ายให้ ${toM.name}`,
+            amount: payAmt,
             date: pendingStEntry?.ocrDate || getThaiTodayStr(),
             slipTime: pendingStEntry?.ocrTime || getCurrentTimeStr(),
             slipUrl: uploadedSlipUrl,
@@ -4589,9 +4652,9 @@ function openSettlementPaySheet(fromId, toId, amount) {
         const tasks = [updateMonthField(state.monthKey, { settlements })];
         if (uploadedSlipUrl) {
           const stats = { ...(state.globalData?.stats || {}) };
-          const uStat = getMemberStats(fromId);
+          const uStat = getMemberStats(state.currentUserId);
           uStat.totalSlips = (uStat.totalSlips || 0) + 1;
-          stats[fromId] = uStat;
+          stats[state.currentUserId] = uStat;
           tasks.push(updateGlobalField({ stats }));
         }
         await Promise.all(tasks);
@@ -4599,10 +4662,10 @@ function openSettlementPaySheet(fromId, toId, amount) {
       });
       if (ok === false) return;
       playMicroSound("success"); spawnCelebration("gold", 30); closeSheet();
-      showIsland(`บันทึกการโอนคืน ${formatBaht(amount)} แล้ว`, "⚖️");
+      showIsland(`กองกลางโอนคืนให้ ${toM.name} ${formatBaht(payAmt)} แล้ว`, "🏦");
     } catch (err) {
       console.error("save settlement failed:", err);
-      showIsland("บันทึกการโอนคืนไม่สำเร็จ กรุณาลองใหม่", "⚠️");
+      showIsland("บันทึกการคืนเงินไม่สำเร็จ กรุณาลองใหม่", "⚠️");
     }
   });
 }
@@ -4725,13 +4788,19 @@ function openDutySettingsSheet() {
 function openSlipOcrSheet() {
   playMicroSound("tap");
   openSheet(
-    "🧾 สแกนสลิป OCR & บันทึกสำรองจ่ายส่วนตัว",
-    `<div class="text-xs t-muted">สำหรับกรณีควักเงินส่วนตัวซื้อของให้บ้านแล้วต้องการหารคืน</div>
+    "🧾 บันทึกสำรองจ่ายส่วนตัว (รอคืนจากกองกลาง)",
+    `<div class="text-xs t-muted">สำหรับกรณีออกเงินส่วนตัวซื้อของให้บ้านไปก่อน แล้วรอรับเงินคืนจากกองกลาง</div>
+    <div>
+      <label class="text-[11px] font-bold t-muted">👤 ผู้ที่ออกเงินไปก่อน</label>
+      <select id="advPayerSelect" class="w-full apple-sub rounded-xl px-3 py-2 text-xs font-bold t-main outline-none mt-1" style="background: var(--card-solid);">
+        ${MEMBERS.map((m) => `<option value="${m.id}" ${m.id === state.currentUserId ? "selected" : ""}>${m.emoji} ${m.name}</option>`).join("")}
+      </select>
+    </div>
     <input id="slipFileInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2.5 text-xs t-main" />
     <div id="ocrStatusText" class="text-xs t-accent font-semibold">ยังไม่ได้เลือกรูปสลิป</div>
     <img id="slipPreviewImg" alt="ตัวอย่างสลิป" class="hidden max-h-40 rounded-2xl mx-auto border" style="border-color:var(--card-border);" />
-    <input id="advTitleInput" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" placeholder="รายการ เช่น ค่าน้ำแข็ง / ของใช้ในบ้าน" />
-    <input id="advAmountInput" type="number" step="0.01" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" placeholder="ยอดเงิน (บาท)" />
+    <input id="advTitleInput" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" placeholder="รายการ เช่น หัวต่อแก๊ส / ของใช้ในบ้าน" />
+    <input id="advAmountInput" type="number" step="0.01" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" placeholder="ยอดเงินที่ออกไปก่อน (บาท)" />
     <div class="grid grid-cols-2 gap-2">
       <input id="advDateInput" type="text" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" value="${getThaiTodayStr()}" placeholder="วันที่" />
       <input id="advTimeInput" type="text" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" value="${getCurrentTimeStr()}" placeholder="เวลา HH:mm" />
@@ -4741,6 +4810,7 @@ function openSlipOcrSheet() {
   const body = document.getElementById("sheetBody");
   let uploadedSlipUrl = "";
   let pendingAdvEntry = null;
+  const payerSelect = body.querySelector("#advPayerSelect");
   const titleInput = body.querySelector("#advTitleInput");
   const amtInput = body.querySelector("#advAmountInput");
   const dateInput = body.querySelector("#advDateInput");
@@ -4773,6 +4843,7 @@ function openSlipOcrSheet() {
   const advSaveBtn = body.querySelector("#saveAdvanceWithSlipBtn");
   prepareSendMorphButton(advSaveBtn);
   advSaveBtn?.addEventListener("click", async () => {
+    const payerId = payerSelect?.value || state.currentUserId;
     const title = titleInput.value.trim() || "สำรองจ่ายทั่วไป";
     const amount = parseFloat(amtInput.value);
     const dateStr = dateInput.value.trim() || getThaiTodayStr();
@@ -4809,7 +4880,7 @@ function openSlipOcrSheet() {
           ...cleanList(state.monthData?.advances),
           {
             id: `adv_${Date.now()}`,
-            payerId: state.currentUserId,
+            payerId,
             title,
             amount,
             date: dateStr,
@@ -4821,10 +4892,10 @@ function openSlipOcrSheet() {
           }
         ];
         const stats = { ...(state.globalData?.stats || {}) };
-        const uStat = getMemberStats(state.currentUserId);
+        const uStat = getMemberStats(payerId);
         uStat.advanceCount = (uStat.advanceCount || 0) + 1;
         if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
-        stats[state.currentUserId] = uStat;
+        stats[payerId] = uStat;
         await Promise.all([
           updateMonthField(state.monthKey, { advances, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }),
           updateGlobalField({ stats })

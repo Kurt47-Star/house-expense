@@ -261,7 +261,7 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     slipUrl: r.url || ""
   }));
   const newSettlements = toList(newNode?.settlements);
-  const settlements = newSettlements.length > 0 ? newSettlements : legacySettlements;
+  const settlements = newSettlements.length > 0 ? newSettlements : (newAdvances.length > 0 ? [] : legacySettlements);
 
   // 6) ค่าน้ำมันรายสัปดาห์
   const legacyFuelRounds = {};
@@ -290,16 +290,6 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
       paidMembers
     };
   });
-
-  if (newNode?.fuel && Number(newNode.fuel.totalCost) > 0 && !newNode?.fuelRounds?.["1"] && !legacyFuelRounds["1"]) {
-    legacyFuelRounds["1"] = {
-      weekNum: 1,
-      totalAmount: Number(newNode.fuel.totalCost) || 0,
-      note: "เติมน้ำมันประจำสัปดาห์",
-      completed: Boolean(newNode.fuel.isFilled),
-      paidMembers: {}
-    };
-  }
 
   const fuelRounds = {
     ...legacyFuelRounds,

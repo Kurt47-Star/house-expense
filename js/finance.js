@@ -185,85 +185,72 @@ export function calculateFuelSummary(monthData) {
 }
 
 // ==========================================================================
-// 4. ADVANCES & GREEDY SETTLEMENT PLAN
+// 4. ADVANCES & SHARED-FUND REIMBURSEMENT PLAN (คืนจากกองกลางเท่านั้น)
 // ==========================================================================
 export function calculateSettlementPlan(monthData) {
   const advances = Array.isArray(monthData?.advances) ? monthData.advances : [];
   const settlements = Array.isArray(monthData?.settlements) ? monthData.settlements : [];
 
-  // Net position per member: positive = others owe this member, negative = this member owes others
-  const netMap = {};
+  const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
   const paidAdvanceMap = {};
+  const reimbursedMap = {};
+  const itemsByMember = {};
+  const netMap = {};
+
   MEMBERS.forEach((m) => {
-    netMap[m.id] = 0;
     paidAdvanceMap[m.id] = 0;
+    reimbursedMap[m.id] = 0;
+    itemsByMember[m.id] = [];
+    netMap[m.id] = 0;
   });
 
   advances.forEach((adv) => {
     const amt = Number(adv.amount) || 0;
     if (amt <= 0 || !adv.payerId) return;
-    const splitIds =
-      Array.isArray(adv.splitWith) && adv.splitWith.length > 0
-        ? adv.splitWith
-        : MEMBERS.map((m) => m.id);
-    const share = amt / splitIds.length;
-
-    paidAdvanceMap[adv.payerId] = (paidAdvanceMap[adv.payerId] || 0) + amt;
-    netMap[adv.payerId] = (netMap[adv.payerId] || 0) + amt;
-
-    splitIds.forEach((uid) => {
-      netMap[uid] = (netMap[uid] || 0) - share;
-    });
+    paidAdvanceMap[adv.payerId] = round2((paidAdvanceMap[adv.payerId] || 0) + amt);
+    if (!itemsByMember[adv.payerId]) itemsByMember[adv.payerId] = [];
+    itemsByMember[adv.payerId].push(adv);
   });
 
-  // Apply already recorded settlements (fromId paid toId)
+  // Apply reimbursements paid to each member (from shared fund)
   settlements.forEach((st) => {
     const amt = Number(st.amount) || 0;
-    if (amt <= 0 || !st.fromId || !st.toId) return;
-    netMap[st.fromId] = (netMap[st.fromId] || 0) + amt;
-    netMap[st.toId] = (netMap[st.toId] || 0) - amt;
+    if (amt <= 0 || !st.toId) return;
+    reimbursedMap[st.toId] = round2((reimbursedMap[st.toId] || 0) + amt);
   });
 
-  const debtors = [];
-  const creditors = [];
+  const fundEntity = { id: "fund", name: "กองกลาง", emoji: "🏦" };
+  const reimbursements = [];
 
   MEMBERS.forEach((m) => {
-    const bal = Math.round((netMap[m.id] || 0) * 100) / 100;
-    if (bal < -0.01) debtors.push({ member: m, amount: Math.abs(bal) });
-    else if (bal > 0.01) creditors.push({ member: m, amount: bal });
-  });
+    const totalAdvanced = round2(paidAdvanceMap[m.id] || 0);
+    const totalReimbursed = round2(reimbursedMap[m.id] || 0);
+    const remaining = Math.max(0, round2(totalAdvanced - totalReimbursed));
+    netMap[m.id] = remaining;
 
-  debtors.sort((a, b) => b.amount - a.amount);
-  creditors.sort((a, b) => b.amount - a.amount);
-
-  const transfers = [];
-  let i = 0;
-  let j = 0;
-  while (i < debtors.length && j < creditors.length) {
-    const d = debtors[i];
-    const c = creditors[j];
-    const pay = Math.min(d.amount, c.amount);
-    const roundedPay = Math.round(pay * 100) / 100;
-
-    if (roundedPay > 0) {
-      transfers.push({
-        from: d.member,
-        to: c.member,
-        amount: roundedPay
+    if (remaining > 0.01) {
+      reimbursements.push({
+        from: fundEntity,
+        to: m,
+        amount: remaining,
+        totalAdvanced,
+        totalReimbursed,
+        items: itemsByMember[m.id] || []
       });
     }
+  });
 
-    d.amount -= pay;
-    c.amount -= pay;
-    if (d.amount <= 0.01) i += 1;
-    if (c.amount <= 0.01) j += 1;
-  }
+  reimbursements.sort((a, b) => b.amount - a.amount);
 
   return {
     paidAdvanceMap,
+    reimbursedMap,
     netMap,
-    transfers,
-    totalAdvances: advances.reduce((s, a) => s + (Number(a.amount) || 0), 0)
+    reimbursements,
+    transfers: reimbursements, // alias for backwards compatibility
+    totalAdvances: round2(advances.reduce((s, a) => s + (Number(a.amount) || 0), 0)),
+    totalReimbursed: round2(settlements.reduce((s, st) => s + (Number(st.amount) || 0), 0)),
+    pendingReimburseTotal: round2(reimbursements.reduce((s, r) => s + r.amount, 0))
   };
 }
 
