@@ -2183,7 +2183,21 @@ function renderFundTab() {
   });
   cleanList(state.monthData.advances).forEach((a) => {
     const m = getMemberById(a.payerId);
-    historyItems.push({ id: a.id, type: "advance", icon: "🛒", title: `สำรองจ่าย • ${a.title || "ค่าใช้จ่าย"}`, sub: `${m.emoji} ${m.name} • ${a.date || "-"}`, amountText: formatBaht(a.amount), amountCls: "t-warning", slipUrl: a.slipUrl || a.url || "" });
+    const advSlips = getWithdrawalSlips(a);
+    const slipCountText = advSlips.length > 1 ? ` • ${advSlips.length} สลิป` : "";
+    const personalNote = Number(a.personalAmount) > 0 ? ` • หักส่วนตัว ${formatBaht(a.personalAmount)}` : "";
+    const dtLabel = [a.date, a.slipTime || advSlips[0]?.slipTime].filter(Boolean).join(" ") || "-";
+    historyItems.push({
+      id: a.id,
+      type: "advance",
+      icon: "🛒",
+      title: `สำรองจ่าย • ${a.title || a.summaryText || "ค่าใช้จ่าย"}`,
+      sub: `${m.emoji} ${m.name} • ${dtLabel}${personalNote}${slipCountText}`,
+      amountText: formatBaht(a.amount),
+      amountCls: "t-warning",
+      slipUrl: advSlips[0]?.url || "",
+      slips: advSlips
+    });
   });
   cleanList(state.monthData.settlements).forEach((s) => {
     const isFromFund = s.fromId === "fund";
@@ -3080,7 +3094,8 @@ function openFuelPaySheet(memberId, weekNum) {
   });
 }
 
-function openFundWithdrawSheet() {
+function openFundWithdrawSheet(opts = {}) {
+  const isAdvance = opts?.mode === "advance";
   playMicroSound("tap");
   const attachedSlips = [];
   let isSaving = false;
@@ -3096,9 +3111,9 @@ function openFundWithdrawSheet() {
   const defaultNow = getCurrentTimeStr();
 
   openSheet(
-    "💸 เบิกเงินจากกองกลาง",
+    isAdvance ? "🧾 บันทึกสำรองจ่ายส่วนตัว" : "💸 เบิกเงินจากกองกลาง",
     `<div class="space-y-3">
-      <div><label class="text-[11px] font-bold t-muted">👤 ใครเป็นคนเบิกเงิน?</label><select id="fwMemberSelect" class="w-full apple-sub rounded-xl px-3 py-2 text-xs font-bold t-main outline-none mt-1" style="background: var(--card-solid);">${MEMBERS.map((m) => `<option value="${m.id}" ${m.id === state.currentUserId ? "selected" : ""}>${m.emoji} ${m.name}</option>`).join("")}</select></div>
+      <div><label class="text-[11px] font-bold t-muted">${isAdvance ? "👤 ใครเป็นคนสำรองจ่าย?" : "👤 ใครเป็นคนเบิกเงิน?"}</label><select id="fwMemberSelect" class="w-full apple-sub rounded-xl px-3 py-2 text-xs font-bold t-main outline-none mt-1" style="background: var(--card-solid);">${MEMBERS.map((m) => `<option value="${m.id}" ${m.id === state.currentUserId ? "selected" : ""}>${m.emoji} ${m.name}</option>`).join("")}</select></div>
 
       <div class="space-y-2">
         <div class="flex items-center justify-between gap-2">
@@ -3137,10 +3152,11 @@ function openFundWithdrawSheet() {
 
       <div class="apple-sub rounded-2xl p-3.5 space-y-1">
         <div class="flex justify-between text-xs"><span id="fwItemsSumLabel" class="t-muted">ยอดรวมสินค้าที่ระบุ:</span><strong id="fwItemsSumText" class="t-main">0 ฿</strong></div>
-        <div class="flex justify-between text-sm font-black pt-1 border-t" style="border-color: var(--card-border);"><span id="fwNetLabel" class="t-accent">ยอดเบิกกองกลางจริง:</span><span id="fwNetAmountText" class="t-accent">0 ฿</span></div>
+        <div class="flex justify-between text-sm font-black pt-1 border-t" style="border-color: var(--card-border);"><span id="fwNetLabel" class="t-accent">${isAdvance ? "ยอดสำรองจ่ายจริง (รอคืนจากกองกลาง):" : "ยอดเบิกกองกลางจริง:"}</span><span id="fwNetAmountText" class="t-accent">0 ฿</span></div>
       </div>
-      <button id="fwSaveBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันเบิกเงินจากกองกลาง</button>
-    </div>`
+      <button id="fwSaveBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">${isAdvance ? "✅ ยืนยันบันทึกสำรองจ่าย" : "✅ ยืนยันเบิกเงินจากกองกลาง"}</button>
+    </div>`,
+    isAdvance ? "ออกเงินส่วนตัวไปก่อน • รอรับเงินคืนจากกองกลาง" : ""
   );
 
   const body = document.getElementById("sheetBody");
@@ -3203,14 +3219,15 @@ function openFundWithdrawSheet() {
       const batchTotal = getAttachedSlipsTotal();
       itemsSumLabel.textContent = "จำนวนรายการที่จะบันทึก:";
       itemsSumText.textContent = `${attachedSlips.length} รายการ (แยกตามวัน-เวลาสลิป)`;
-      netLabel.textContent = "ยอดเบิกกองกลางรวมทั้งหมด:";
+      netLabel.textContent = isAdvance ? "ยอดสำรองจ่ายรวมทั้งหมด:" : "ยอดเบิกกองกลางรวมทั้งหมด:";
       netAmountText.textContent = formatBaht(batchTotal);
       if (!isSaving) {
+        const actionWord = isAdvance ? "สำรองจ่าย" : "เบิกเงิน";
         setSendMorphLabel(
           saveBtn,
           batchTotal > 0
-            ? `✅ ยืนยันเบิกเงิน ${attachedSlips.length} รายการ (รวม ${formatBaht(batchTotal)})`
-            : `✅ ยืนยันเบิกเงิน ${attachedSlips.length} รายการ`
+            ? `✅ ยืนยัน${actionWord} ${attachedSlips.length} รายการ (รวม ${formatBaht(batchTotal)})`
+            : `✅ ยืนยัน${actionWord} ${attachedSlips.length} รายการ`
         );
       }
       return { itemsSum: batchTotal, slipTotal: batchTotal, personalAmt: 0, netAmount: batchTotal };
@@ -3222,10 +3239,10 @@ function openFundWithdrawSheet() {
     const netFromSlip = slipTotal > 0 ? Math.max(0, Math.round((slipTotal - personalAmt) * 100) / 100) : itemsSum;
     itemsSumLabel.textContent = "ยอดรวมสินค้าที่ระบุ:";
     itemsSumText.textContent = formatBaht(itemsSum);
-    netLabel.textContent = "ยอดเบิกกองกลางจริง:";
+    netLabel.textContent = isAdvance ? "ยอดสำรองจ่ายจริง (รอคืนจากกองกลาง):" : "ยอดเบิกกองกลางจริง:";
     netAmountText.textContent = formatBaht(netFromSlip);
     if (!isSaving) {
-      setSendMorphLabel(saveBtn, "✅ ยืนยันเบิกเงินจากกองกลาง");
+      setSendMorphLabel(saveBtn, isAdvance ? "✅ ยืนยันบันทึกสำรองจ่าย" : "✅ ยืนยันเบิกเงินจากกองกลาง");
     }
     return { itemsSum, slipTotal: slipTotal || itemsSum, personalAmt, netAmount: netFromSlip };
   };
@@ -3535,7 +3552,13 @@ function openFundWithdrawSheet() {
       }
     } else {
       const { netAmount } = calcNet();
-      if (netAmount <= 0) return triggerInvalidShake("กรุณากรอกยอดเบิกเข้าบ้านให้มากกว่า 0 บาท");
+      if (netAmount <= 0) {
+        return triggerInvalidShake(
+          isAdvance
+            ? "กรุณากรอกยอดสำรองจ่ายให้มากกว่า 0 บาท"
+            : "กรุณากรอกยอดเบิกเข้าบ้านให้มากกว่า 0 บาท"
+        );
+      }
     }
 
     isSaving = true;
@@ -3561,6 +3584,55 @@ function openFundWithdrawSheet() {
 
         if (sepMode) {
           const baseTs = Date.now();
+          if (isAdvance) {
+            const advancesBatch = attachedSlips.map((s, idx) => {
+              const amt = getSlipEffectiveAmount(s);
+              const sDate = (s.date || s.ocrDate || defaultToday).trim() || defaultToday;
+              const sTime = (s.time || s.ocrTime || defaultNow).trim() || defaultNow;
+              const sCat = s.category || s.ocrCategory || "other";
+              const sDetail = (s.detail || s.ocrDetail || "").trim() || getWithdrawCategoryLabel(sCat).replace(/^[^\s]+\s+/, "");
+              const singleSlip = s.url
+                ? [{ url: s.url, date: sDate, slipTime: sTime, amount: amt, imageHash: s.imageHash || "", detail: sDetail, category: sCat }]
+                : [];
+              return {
+                id: `adv_${baseTs}_${idx}`,
+                payerId: memberId,
+                title: sDetail,
+                summaryText: sDetail,
+                amount: amt,
+                slipTotal: amt,
+                personalAmount: 0,
+                personalNote: "",
+                items: [{ name: sDetail, category: sCat, amount: amt }],
+                date: sDate,
+                slipTime: sTime,
+                category: sCat,
+                slips: singleSlip,
+                slipUrl: singleSlip[0]?.url || "",
+                url: singleSlip[0]?.url || "",
+                splitWith: MEMBERS.map((m) => m.id)
+              };
+            });
+
+            const advances = [...cleanList(state.monthData?.advances), ...advancesBatch];
+            const nextHashes = [...existingHashes, ...newHashes];
+            await updateMonthField(state.monthKey, { advances, slipHashes: nextHashes });
+            if (state.monthData) {
+              state.monthData.advances = advances;
+              state.monthData.slipHashes = nextHashes;
+            }
+
+            const totalBatchAmt = Math.round(advancesBatch.reduce((sum, x) => sum + x.amount, 0) * 100) / 100;
+            const stats = { ...(state.globalData?.stats || {}) };
+            const uStat = getMemberStats(memberId);
+            uStat.advanceCount = (uStat.advanceCount || 0) + advancesBatch.length;
+            uStat.totalSlips = (uStat.totalSlips || 0) + attachedSlips.filter((s) => s.url).length;
+            stats[memberId] = uStat;
+            updateGlobalField({ stats }).catch(() => {});
+
+            return { message: `บันทึกสำรองจ่าย ${advancesBatch.length} รายการ (รวม ${formatBaht(totalBatchAmt)}) เรียบร้อยแล้ว` };
+          }
+
           const withdrawalsBatch = attachedSlips.map((s, idx) => {
             const amt = getSlipEffectiveAmount(s);
             const sDate = (s.date || s.ocrDate || defaultToday).trim() || defaultToday;
@@ -3620,6 +3692,46 @@ function openFundWithdrawSheet() {
             category: s.category || s.ocrCategory || "other"
           }));
 
+        if (isAdvance) {
+          const summaryText = validItems.map((x) => x.name).join(", ") || "สำรองจ่ายทั่วไป";
+          const newAdv = {
+            id: `adv_${Date.now()}`,
+            payerId: memberId,
+            title: summaryText,
+            summaryText,
+            amount: netAmount,
+            slipTotal,
+            personalAmount: personalAmt,
+            personalNote,
+            items: validItems,
+            date: dateStr,
+            slipTime: slipsPayload[0]?.slipTime || timeStr,
+            category: validItems[0]?.category || slipsPayload[0]?.category || "other",
+            slips: slipsPayload,
+            slipUrl: slipsPayload[0]?.url || "",
+            url: slipsPayload[0]?.url || "",
+            splitWith: MEMBERS.map((m) => m.id)
+          };
+          const advances = [...cleanList(state.monthData?.advances), newAdv];
+          const nextHashes = [...existingHashes, ...newHashes];
+          await updateMonthField(state.monthKey, { advances, slipHashes: nextHashes });
+          if (state.monthData) {
+            state.monthData.advances = advances;
+            state.monthData.slipHashes = nextHashes;
+          }
+
+          const stats = { ...(state.globalData?.stats || {}) };
+          const uStat = getMemberStats(memberId);
+          uStat.advanceCount = (uStat.advanceCount || 0) + 1;
+          if (slipsPayload.length > 0) uStat.totalSlips = (uStat.totalSlips || 0) + slipsPayload.length;
+          stats[memberId] = uStat;
+          updateGlobalField({ stats }).catch(() => {});
+
+          return {
+            message: `บันทึกสำรองจ่าย ${formatBaht(netAmount)}${slipsPayload.length > 0 ? ` (${slipsPayload.length} สลิป)` : ""} เรียบร้อยแล้ว`
+          };
+        }
+
         const saved = await appendFundWithdrawal(
           state.monthKey,
           {
@@ -3665,9 +3777,9 @@ function openFundWithdrawSheet() {
       spawnCelebration("confetti", 28);
       closeSheet();
       renderAllViews();
-      showIsland(outcome.message, "💸");
+      showIsland(outcome.message, isAdvance ? "🧾" : "💸");
     } catch (err) {
-      console.error("save fund withdrawal failed:", err);
+      console.error(isAdvance ? "save advance failed:" : "save fund withdrawal failed:", err);
       isSaving = false;
       calcNet();
       showIsland("บันทึกไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่", "⚠️");
@@ -4909,130 +5021,7 @@ function openDutySettingsSheet() {
 }
 
 function openSlipOcrSheet() {
-  playMicroSound("tap");
-  openSheet(
-    "🧾 บันทึกสำรองจ่ายส่วนตัว (รอคืนจากกองกลาง)",
-    `<div class="text-xs t-muted">สำหรับกรณีออกเงินส่วนตัวซื้อของให้บ้านไปก่อน แล้วรอรับเงินคืนจากกองกลาง</div>
-    <div>
-      <label class="text-[11px] font-bold t-muted">👤 ผู้ที่ออกเงินไปก่อน</label>
-      <select id="advPayerSelect" class="w-full apple-sub rounded-xl px-3 py-2 text-xs font-bold t-main outline-none mt-1" style="background: var(--card-solid);">
-        ${MEMBERS.map((m) => `<option value="${m.id}" ${m.id === state.currentUserId ? "selected" : ""}>${m.emoji} ${m.name}</option>`).join("")}
-      </select>
-    </div>
-    <input id="slipFileInput" type="file" accept="image/*" class="w-full apple-sub rounded-xl p-2.5 text-xs t-main" />
-    <div id="ocrStatusText" class="text-xs t-accent font-semibold">ยังไม่ได้เลือกรูปสลิป</div>
-    <img id="slipPreviewImg" alt="ตัวอย่างสลิป" class="hidden max-h-40 rounded-2xl mx-auto border" style="border-color:var(--card-border);" />
-    <input id="advTitleInput" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" placeholder="รายการ เช่น หัวต่อแก๊ส / ของใช้ในบ้าน" />
-    <input id="advAmountInput" type="number" step="0.01" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" placeholder="ยอดเงินที่ออกไปก่อน (บาท)" />
-    <div class="grid grid-cols-2 gap-2">
-      <input id="advDateInput" type="text" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" value="${getThaiTodayStr()}" placeholder="วันที่" />
-      <input id="advTimeInput" type="text" class="w-full apple-sub rounded-xl px-3 py-2.5 text-xs t-main outline-none" value="${getCurrentTimeStr()}" placeholder="เวลา HH:mm" />
-    </div>
-    <button id="saveAdvanceWithSlipBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold">บันทึกยอดสำรองจ่าย ✓</button>`
-  );
-  const body = document.getElementById("sheetBody");
-  let uploadedSlipUrl = "";
-  let pendingAdvEntry = null;
-  const payerSelect = body.querySelector("#advPayerSelect");
-  const titleInput = body.querySelector("#advTitleInput");
-  const amtInput = body.querySelector("#advAmountInput");
-  const dateInput = body.querySelector("#advDateInput");
-  const timeInput = body.querySelector("#advTimeInput");
-
-  body.querySelector("#slipFileInput")?.addEventListener("change", (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const statusEl = body.querySelector("#ocrStatusText");
-    const imgEl = body.querySelector("#slipPreviewImg");
-    statusEl.textContent = "⏳ กำลังอัปโหลดและสแกนยอด • เวลา • รายละเอียด...";
-    pendingAdvEntry = startSlipFileUpload(file, {
-      runOcr: true,
-      onUpdate: (ent) => {
-        if (ent.dataUrl) {
-          imgEl.src = ent.dataUrl;
-          imgEl.classList.remove("hidden");
-        }
-        if (ent.uploadDone) uploadedSlipUrl = ent.url;
-        if (ent.ocrDone) {
-          if (ent.ocrAmount && !Number(amtInput.value)) amtInput.value = ent.ocrAmount;
-          if (ent.ocrDate) dateInput.value = ent.ocrDate;
-          if (ent.ocrTime) timeInput.value = ent.ocrTime;
-          if (ent.ocrDetail && !titleInput.value.trim()) titleInput.value = ent.ocrDetail;
-        }
-        statusEl.innerHTML = `<div class="${ent.uploadDone ? "t-success" : "t-accent"}">${ent.uploadDone ? "✅ อัปโหลดสลิปพร้อมบันทึก" : "⏳ กำลังอัปโหลดสลิป..."}</div>${formatSlipOcrBadgesHtml(ent, { showCategory: true })}`;
-      }
-    });
-  });
-  const advSaveBtn = body.querySelector("#saveAdvanceWithSlipBtn");
-  prepareSendMorphButton(advSaveBtn);
-  advSaveBtn?.addEventListener("click", async () => {
-    const payerId = payerSelect?.value || state.currentUserId;
-    const title = titleInput.value.trim() || "สำรองจ่ายทั่วไป";
-    const amount = parseFloat(amtInput.value);
-    const dateStr = dateInput.value.trim() || getThaiTodayStr();
-    const timeStr = timeInput.value.trim() || getCurrentTimeStr();
-    if (!Number.isFinite(amount) || amount <= 0) {
-      playMicroSound("alert");
-      advSaveBtn.classList.remove("is-error");
-      void advSaveBtn.offsetWidth;
-      advSaveBtn.classList.add("is-error");
-      setTimeout(() => advSaveBtn.classList.remove("is-error"), 420);
-      return showIsland("กรุณากรอกยอดเงินให้ถูกต้องครับ", "⚠️");
-    }
-    try {
-      const ok = await runSendMorph(advSaveBtn, async () => {
-        if (pendingAdvEntry) {
-          await pendingAdvEntry.readyPromise;
-          uploadedSlipUrl = pendingAdvEntry.url || uploadedSlipUrl;
-        }
-        const fp = buildSlipFingerprint({
-          amount,
-          dateStr,
-          timeStr,
-          note: title,
-          imageHash: pendingAdvEntry?.imageHash || ""
-        });
-        const existingHashes = state.monthData?.slipHashes || [];
-        if (uploadedSlipUrl && isDuplicateSlip(existingHashes, fp)) {
-          playMicroSound("alert");
-          triggerHaptic([30, 40, 30]);
-          showIsland("ตรวจพบสลิปหรือรายการซ้ำในเดือนนี้!", "🚫");
-          return false;
-        }
-        const advances = [
-          ...cleanList(state.monthData?.advances),
-          {
-            id: `adv_${Date.now()}`,
-            payerId,
-            title,
-            amount,
-            date: dateStr,
-            slipTime: timeStr,
-            category: pendingAdvEntry?.ocrCategory || "other",
-            slipUrl: uploadedSlipUrl,
-            url: uploadedSlipUrl,
-            splitWith: MEMBERS.map((m) => m.id)
-          }
-        ];
-        const stats = { ...(state.globalData?.stats || {}) };
-        const uStat = getMemberStats(payerId);
-        uStat.advanceCount = (uStat.advanceCount || 0) + 1;
-        if (uploadedSlipUrl) uStat.totalSlips = (uStat.totalSlips || 0) + 1;
-        stats[payerId] = uStat;
-        await Promise.all([
-          updateMonthField(state.monthKey, { advances, slipHashes: uploadedSlipUrl ? [...existingHashes, fp] : existingHashes }),
-          updateGlobalField({ stats })
-        ]);
-        return true;
-      });
-      if (ok === false) return;
-      playMicroSound("success"); spawnCelebration("confetti", 30); closeSheet();
-      showIsland(`บันทึกสำรองจ่าย ${formatBaht(amount)} แล้ว`, "🧾");
-    } catch (err) {
-      console.error("save advance failed:", err);
-      showIsland("บันทึกสำรองจ่ายไม่สำเร็จ กรุณาลองใหม่", "⚠️");
-    }
-  });
+  openFundWithdrawSheet({ mode: "advance" });
 }
 
 function openEditBillsSheet() {
