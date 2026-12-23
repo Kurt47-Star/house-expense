@@ -26,7 +26,11 @@ import {
   formatBaht,
   calculateBillsSummary,
   calculateSettlementPlan,
-  getOrderedRoutines
+  getOrderedRoutines,
+  getWeeklyTargets,
+  getWeekTarget,
+  getCumulativeWeekTarget,
+  isCustomWeeklyTargets
 } from "./finance.js";
 import {
   ELECTRIC_WEIGHT_PRESETS,
@@ -430,6 +434,9 @@ function getWithdrawalSlips(w) {
 
 function computeDepositDrivenFund(monthData) {
   const rate = Number(monthData?.weeklyTargetPerPerson) || 150;
+  const weeklyTargets = getWeeklyTargets(monthData);
+  const isCustomWeekly = isCustomWeeklyTargets(weeklyTargets);
+  const getWeekRate = (weekNum) => weeklyTargets[`w${weekNum}`] ?? rate;
   const generalDeposits = cleanList(monthData?.fundDeposits).filter(
     (d) => d.purpose !== "settle" && (Number(d.amount) > 0 || getDepositSlips(d).length > 0)
   );
@@ -456,11 +463,24 @@ function computeDepositDrivenFund(monthData) {
   const getWeekStatus = (memberId, weekNum) => {
     const memberDeposits = byMember[memberId]?.deposits || [];
     const deposited = byMember[memberId]?.total || 0;
-    const neededCumulative = weekNum * rate;
+    const weekRate = getWeekRate(weekNum);
+    const neededCumulative = getCumulativeWeekTarget(monthData, weekNum);
     const isPaid = deposited >= neededCumulative;
     const totalOwedUpToWeek = isPaid ? 0 : Math.max(0, Math.round((neededCumulative - deposited) * 100) / 100);
-    const remainingForWeek = isPaid ? 0 : Math.min(rate, totalOwedUpToWeek);
-    const unpaidWeeksCount = isPaid || rate <= 0 ? 0 : Math.ceil(totalOwedUpToWeek / rate);
+    const remainingForWeek = isPaid
+      ? 0
+      : weekRate > 0
+      ? Math.min(weekRate, totalOwedUpToWeek)
+      : totalOwedUpToWeek;
+    let unpaidWeeksCount = 0;
+    if (!isPaid) {
+      let runningCum = 0;
+      for (let i = 1; i <= Math.min(4, weekNum); i++) {
+        const wAmt = getWeekRate(i);
+        runningCum = Math.round((runningCum + wAmt) * 100) / 100;
+        if (wAmt > 0 && deposited < runningCum) unpaidWeeksCount += 1;
+      }
+    }
 
     const allSlips = [];
     const weekSlips = [];
@@ -476,6 +496,7 @@ function computeDepositDrivenFund(monthData) {
     const latestSlip = weekSlips.length > 0 ? weekSlips[weekSlips.length - 1].url : "";
     return {
       deposited,
+      weekRate,
       neededCumulative,
       isPaid,
       remainingForWeek,
@@ -487,7 +508,19 @@ function computeDepositDrivenFund(monthData) {
     };
   };
 
-  return { rate, totalCollected, totalWithdrawals, netBalance, generalDeposits, withdrawals, byMember, getWeekStatus };
+  return {
+    rate,
+    weeklyTargets,
+    isCustomWeekly,
+    getWeekRate,
+    totalCollected,
+    totalWithdrawals,
+    netBalance,
+    generalDeposits,
+    withdrawals,
+    byMember,
+    getWeekStatus
+  };
 }
 
 // คำนวณยอดเงินในบัญชีจริง (Krungthai NEXT): เงินพักรอจ่ายบิล + กองกลางคงเหลือ + ค่าน้ำมันรอจ่าย
@@ -1984,17 +2017,20 @@ function renderFundTab() {
 
   const wk = state.activeFundWeek;
   const curWk = getDefaultWeekForMonth(state.monthKey);
-  const rate = df.rate;
+  const weekRate = df.getWeekRate(wk);
   const wkBox = document.getElementById("fundView-weekly");
   wkBox.innerHTML = `
     <div class="hero-card p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
         <div>
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1.5 flex-wrap">
             <span class="text-xs font-bold t-accent">📅 กองกลาง • สัปดาห์ที่ ${wk}</span>
             ${wk === curWk ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="background: var(--accent-soft); color: var(--accent);">สัปดาห์นี้</span>` : ""}
+            ${df.isCustomWeekly ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full apple-sub t-muted">ตั้งแยกสัปดาห์</span>` : ""}
           </div>
-          <div class="text-2xl font-black t-main mt-0.5">${formatBaht(rate)} <span class="text-xs font-bold t-muted">/ สัปดาห์</span></div>
+          <div class="text-2xl font-black t-main mt-0.5">
+            ${weekRate > 0 ? `${formatBaht(weekRate)} <span class="text-xs font-bold t-muted">/ สัปดาห์ที่ ${wk}</span>` : `<span class="t-success">งดเก็บ</span> <span class="text-xs font-bold t-muted">(สัปดาห์ที่ ${wk})</span>`}
+          </div>
         </div>
         <button id="openFundWithdrawBtn" type="button" class="btn-accent px-3 py-2 rounded-xl text-xs font-bold flex-shrink-0">💸 เบิกเงิน</button>
       </div>
@@ -2004,8 +2040,11 @@ function renderFundTab() {
       </div>
       <div id="fundWeekTrack" class="seg-4">
         <div id="fundWeekPill" class="seg-4-pill"></div>
-        ${[1, 2, 3, 4].map((w) => `
-          <button type="button" data-select-week="${w}" class="seg-btn text-xs" style="color: ${w === wk ? "var(--accent-text)" : "var(--text-sub)"};">ส.${w}${w === curWk ? " •" : ""}</button>`).join("")}
+        ${[1, 2, 3, 4].map((w) => {
+          const wAmt = df.getWeekRate(w);
+          const subAmt = df.isCustomWeekly ? `<span class="block text-[9px] font-bold opacity-80 leading-none mt-0.5">${wAmt > 0 ? `${wAmt}฿` : "งด"}</span>` : "";
+          return `<button type="button" data-select-week="${w}" class="seg-btn text-xs leading-tight" style="color: ${w === wk ? "var(--accent-text)" : "var(--text-sub)"};"><span>ส.${w}${w === curWk ? " •" : ""}</span>${subAmt}</button>`;
+        }).join("")}
       </div>
     </div>
 
@@ -2830,7 +2869,15 @@ function renderMoreTab() {
   }
 
   const rateSub = document.getElementById("moreFundRateSub");
-  if (rateSub) rateSub.textContent = `${formatBaht(rate)} / คน / สัปดาห์`;
+  if (rateSub) {
+    const wt = getWeeklyTargets(state.monthData);
+    if (isCustomWeeklyTargets(wt)) {
+      const perPersonMonth = Math.round((wt.w1 + wt.w2 + wt.w3 + wt.w4) * 100) / 100;
+      rateSub.textContent = `${wt.w1}/${wt.w2}/${wt.w3}/${wt.w4} ฿ (รวม ${formatBaht(perPersonMonth)}/คน)`;
+    } else {
+      rateSub.textContent = `${formatBaht(wt.w1)} / คน / สัปดาห์`;
+    }
+  }
 
   const fuelSub = document.getElementById("moreFuelConfigSub");
   if (fuelSub) {
@@ -2853,36 +2900,140 @@ function renderMoreTab() {
 // ==========================================================================
 function openEditFundRateSheet() {
   playMicroSound("tap");
-  const curRate = Number(state.monthData?.weeklyTargetPerPerson) || 150;
+  const curWk = getDefaultWeekForMonth(state.monthKey);
+  const curTargets = getWeeklyTargets(state.monthData);
+  const curRate = curTargets.w1 || Number(state.monthData?.weeklyTargetPerPerson) || 150;
+  let mode = isCustomWeeklyTargets(curTargets) ? "custom" : "fixed";
+  const weekDraft = { ...curTargets };
+
+  const QUICK_PATTERNS = [
+    { label: "100 / 100 / 100 / 50", vals: [100, 100, 100, 50] },
+    { label: "100 / 100 / 50 / 100", vals: [100, 100, 50, 100] },
+    { label: "150 / 150 / 100 / 100", vals: [150, 150, 100, 100] }
+  ];
+
   openSheet(
     "💎 ตั้งยอดเก็บกองกลางรายสัปดาห์",
     `<div class="space-y-3">
-      <div>
-        <label class="text-[11px] font-bold t-muted">ยอดเก็บต่อคน / สัปดาห์ (บาท)</label>
-        <input id="efrRateInput" type="number" inputmode="decimal" step="10" min="10" value="${curRate}" class="w-full apple-sub rounded-xl px-3 py-2.5 text-lg font-black t-accent outline-none mt-1" />
+      <div class="grid grid-cols-2 gap-1.5 apple-sub p-1 rounded-2xl">
+        <button id="efrModeFixedBtn" type="button" class="py-2 rounded-xl text-xs font-bold transition ${mode === "fixed" ? "btn-accent" : "t-muted"}">เท่ากันทุกสัปดาห์</button>
+        <button id="efrModeCustomBtn" type="button" class="py-2 rounded-xl text-xs font-bold transition ${mode === "custom" ? "btn-accent" : "t-muted"}">กำหนดแยกแต่ละสัปดาห์</button>
       </div>
-      <div class="flex flex-wrap gap-1.5">
-        ${[100, 150, 200, 250, 300].map((v) => `<button type="button" data-efr-preset="${v}" class="px-3 py-1.5 rounded-xl text-xs font-bold ${v === curRate ? "btn-accent" : "apple-sub t-main"}">${v} ฿</button>`).join("")}
+
+      <div id="efrFixedBox" class="space-y-2.5 ${mode === "fixed" ? "" : "hidden"}">
+        <div>
+          <label class="text-[11px] font-bold t-muted">ยอดเก็บต่อคน / สัปดาห์ (บาท)</label>
+          <input id="efrRateInput" type="number" inputmode="decimal" step="10" min="0" value="${curRate}" class="w-full apple-sub rounded-xl px-3 py-2.5 text-lg font-black t-accent outline-none mt-1" />
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          ${[50, 100, 150, 200, 250, 300].map((v) => `<button type="button" data-efr-preset="${v}" class="px-3 py-1.5 rounded-xl text-xs font-bold ${v === curRate ? "btn-accent" : "apple-sub t-main"}">${v} ฿</button>`).join("")}
+        </div>
       </div>
-      <div class="apple-sub rounded-xl p-3 flex justify-between text-xs">
-        <span class="t-muted">ทั้งบ้าน 4 สัปดาห์รวม:</span>
-        <strong id="efrMonthlyPreview" class="t-accent">${formatBaht(curRate * MEMBERS.length * 4)}</strong>
+
+      <div id="efrCustomBox" class="space-y-2.5 ${mode === "custom" ? "" : "hidden"}">
+        <div class="text-[11px] t-muted">กำหนดยอดต่อคนของแต่ละสัปดาห์ (ใส่ <strong class="t-main">0</strong> ได้หากงดเก็บสัปดาห์นั้น)</div>
+        <div class="grid grid-cols-2 gap-2">
+          ${[1, 2, 3, 4].map((w) => `
+            <div class="apple-sub rounded-2xl p-2.5 space-y-1">
+              <div class="flex items-center justify-between gap-1">
+                <label class="text-[11px] font-bold t-main">สัปดาห์ที่ ${w}</label>
+                ${w === curWk ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style="background: var(--accent-soft); color: var(--accent);">สัปดาห์นี้</span>` : ""}
+              </div>
+              <div class="flex items-center gap-1">
+                <input type="number" inputmode="decimal" step="10" min="0" data-efr-week="${w}" value="${weekDraft[`w${w}`]}" class="w-full rounded-xl px-2.5 py-1.5 text-base font-black t-accent outline-none text-right" style="background: var(--card-solid);" />
+                <span class="text-xs font-bold t-muted">฿</span>
+              </div>
+            </div>`).join("")}
+        </div>
+        <div class="space-y-1.5">
+          <div class="text-[10px] font-bold t-muted">สูตรลัด (แตะเพื่อกรอกอัตโนมัติ)</div>
+          <div class="flex flex-wrap gap-1.5">
+            ${QUICK_PATTERNS.map((p, idx) => `<button type="button" data-efr-pattern="${idx}" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-main active:scale-95 transition">${p.label}</button>`).join("")}
+            <button id="efrCopyW1Btn" type="button" class="apple-sub px-2.5 py-1.5 rounded-xl text-[11px] font-bold t-accent active:scale-95 transition">📋 คัดลอก ส.1 ทุกสัปดาห์</button>
+          </div>
+        </div>
       </div>
+
+      <div class="apple-sub rounded-2xl p-3 space-y-1.5 text-xs">
+        <div class="flex justify-between items-center">
+          <span class="t-muted">รวมต่อคน (4 สัปดาห์):</span>
+          <strong id="efrPerPersonPreview" class="t-main"></strong>
+        </div>
+        <div id="efrBreakdownPreview" class="text-[10px] t-muted text-right"></div>
+        <div class="flex justify-between items-center pt-1 border-t" style="border-color: var(--card-border);">
+          <span class="t-muted">ทั้งบ้าน (${MEMBERS.length} คน) รวมเดือนนี้:</span>
+          <strong id="efrMonthlyPreview" class="t-accent text-sm"></strong>
+        </div>
+      </div>
+
       <button id="efrSaveBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold">💾 บันทึกยอดกองกลางเดือน ${state.monthKey}</button>
     </div>`,
     `เดือน ${formatMonthLabel(state.monthKey)} (${state.monthKey})`
   );
+
   const body = document.getElementById("sheetBody");
+  const modeFixedBtn = body.querySelector("#efrModeFixedBtn");
+  const modeCustomBtn = body.querySelector("#efrModeCustomBtn");
+  const fixedBox = body.querySelector("#efrFixedBox");
+  const customBox = body.querySelector("#efrCustomBox");
   const inp = body.querySelector("#efrRateInput");
+  const perPersonEl = body.querySelector("#efrPerPersonPreview");
+  const breakdownEl = body.querySelector("#efrBreakdownPreview");
   const preview = body.querySelector("#efrMonthlyPreview");
-  const syncPreview = () => {
-    const val = Math.max(0, parseFloat(inp.value) || 0);
-    preview.textContent = formatBaht(val * MEMBERS.length * 4);
-    body.querySelectorAll("[data-efr-preset]").forEach((b) => {
-      const pv = Number(b.getAttribute("data-efr-preset"));
-      b.className = `px-3 py-1.5 rounded-xl text-xs font-bold ${pv === val ? "btn-accent" : "apple-sub t-main"}`;
+
+  const getCurrentTargets = () => {
+    const round2 = (v) => Math.max(0, Math.round((Number(v) || 0) * 100) / 100);
+    if (mode === "fixed") {
+      const v = round2(parseFloat(inp.value));
+      return { w1: v, w2: v, w3: v, w4: v };
+    }
+    const out = {};
+    [1, 2, 3, 4].forEach((w) => {
+      const el = body.querySelector(`[data-efr-week="${w}"]`);
+      out[`w${w}`] = round2(parseFloat(el?.value));
     });
+    return out;
   };
+
+  const syncPreview = () => {
+    const t = getCurrentTargets();
+    const perPerson = Math.round((t.w1 + t.w2 + t.w3 + t.w4) * 100) / 100;
+    perPersonEl.textContent = formatBaht(perPerson);
+    breakdownEl.textContent = `ส.1 (${t.w1}) + ส.2 (${t.w2}) + ส.3 (${t.w3}) + ส.4 (${t.w4})`;
+    preview.textContent = formatBaht(perPerson * MEMBERS.length);
+
+    if (mode === "fixed") {
+      const val = t.w1;
+      body.querySelectorAll("[data-efr-preset]").forEach((b) => {
+        const pv = Number(b.getAttribute("data-efr-preset"));
+        b.className = `px-3 py-1.5 rounded-xl text-xs font-bold ${pv === val ? "btn-accent" : "apple-sub t-main"}`;
+      });
+    }
+  };
+
+  const setMode = (nextMode) => {
+    mode = nextMode;
+    modeFixedBtn.className = `py-2 rounded-xl text-xs font-bold transition ${mode === "fixed" ? "btn-accent" : "t-muted"}`;
+    modeCustomBtn.className = `py-2 rounded-xl text-xs font-bold transition ${mode === "custom" ? "btn-accent" : "t-muted"}`;
+    fixedBox.classList.toggle("hidden", mode !== "fixed");
+    customBox.classList.toggle("hidden", mode !== "custom");
+    if (mode === "custom") {
+      // Sync week inputs from fixed input only if all 4 were previously equal
+      const curT = [1, 2, 3, 4].map((w) => Number(body.querySelector(`[data-efr-week="${w}"]`)?.value) || 0);
+      if (new Set(curT).size === 1) {
+        const fv = Math.max(0, parseFloat(inp.value) || 0);
+        [1, 2, 3, 4].forEach((w) => {
+          const el = body.querySelector(`[data-efr-week="${w}"]`);
+          if (el) el.value = fv;
+        });
+      }
+    }
+    syncPreview();
+  };
+
+  modeFixedBtn.addEventListener("click", () => { playMicroSound("tap"); setMode("fixed"); });
+  modeCustomBtn.addEventListener("click", () => { playMicroSound("tap"); setMode("custom"); });
+
   inp.addEventListener("focus", () => inp.select());
   inp.addEventListener("input", syncPreview);
   body.querySelectorAll("[data-efr-preset]").forEach((btn) => {
@@ -2892,12 +3043,62 @@ function openEditFundRateSheet() {
       syncPreview();
     });
   });
+
+  body.querySelectorAll("[data-efr-week]").forEach((el) => {
+    el.addEventListener("focus", () => el.select());
+    el.addEventListener("input", syncPreview);
+  });
+
+  body.querySelectorAll("[data-efr-pattern]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      playMicroSound("tap");
+      const pat = QUICK_PATTERNS[Number(btn.getAttribute("data-efr-pattern"))];
+      if (!pat) return;
+      pat.vals.forEach((v, idx) => {
+        const el = body.querySelector(`[data-efr-week="${idx + 1}"]`);
+        if (el) el.value = v;
+      });
+      syncPreview();
+    });
+  });
+
+  body.querySelector("#efrCopyW1Btn")?.addEventListener("click", () => {
+    playMicroSound("tap");
+    const w1Val = Math.max(0, parseFloat(body.querySelector('[data-efr-week="1"]')?.value) || 0);
+    [2, 3, 4].forEach((w) => {
+      const el = body.querySelector(`[data-efr-week="${w}"]`);
+      if (el) el.value = w1Val;
+    });
+    syncPreview();
+  });
+
+  syncPreview();
+
   body.querySelector("#efrSaveBtn").addEventListener("click", async () => {
-    const next = Math.max(10, Math.round((parseFloat(inp.value) || 150) * 100) / 100);
-    playMicroSound("success"); closeSheet();
+    const nextTargets = getCurrentTargets();
+    const totalPerPerson = Math.round((nextTargets.w1 + nextTargets.w2 + nextTargets.w3 + nextTargets.w4) * 100) / 100;
+    if (totalPerPerson <= 0) {
+      playMicroSound("alert");
+      return showIsland("กรุณากำหนดยอดรวมอย่างน้อย 1 สัปดาห์มากกว่า 0 บาท", "⚠️");
+    }
+    const baseRate = nextTargets.w1 > 0 ? nextTargets.w1 : (Object.values(nextTargets).find((v) => v > 0) || 100);
+    playMicroSound("success");
+    closeSheet();
     try {
-      await updateMonthField(state.monthKey, { weeklyTargetPerPerson: next });
-      showIsland(`ตั้งกองกลางเป็น ${formatBaht(next)}/สัปดาห์แล้ว`, "💎");
+      await updateMonthField(state.monthKey, {
+        weeklyTargetPerPerson: baseRate,
+        weeklyTargets: nextTargets
+      });
+      if (state.monthData) {
+        state.monthData.weeklyTargetPerPerson = baseRate;
+        state.monthData.weeklyTargets = nextTargets;
+      }
+      renderAllViews();
+      if (isCustomWeeklyTargets(nextTargets)) {
+        showIsland(`ตั้งกองกลางรายสัปดาห์เป็น ${nextTargets.w1}/${nextTargets.w2}/${nextTargets.w3}/${nextTargets.w4} ฿ แล้ว`, "💎");
+      } else {
+        showIsland(`ตั้งกองกลางเป็น ${formatBaht(nextTargets.w1)}/สัปดาห์แล้ว`, "💎");
+      }
     } catch (err) {
       console.error("save fund rate failed:", err);
       showIsland("บันทึกยอดกองกลางไม่สำเร็จ", "⚠️");
@@ -4230,7 +4431,7 @@ function openHousePaySheet(memberId) {
 function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
   playMicroSound("tap");
   const member = getMemberById(memberId);
-  const defaultAmt = suggestedAmount || Number(state.monthData?.weeklyTargetPerPerson) || 150;
+  const defaultAmt = suggestedAmount || getWeekTarget(state.monthData, weekNum) || Number(state.monthData?.weeklyTargetPerPerson) || 150;
   const attachedSlips = [];
   let userEditedAmount = false;
   let isSaving = false;

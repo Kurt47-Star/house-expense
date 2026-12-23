@@ -120,33 +120,73 @@ export function calculateBillsSummary(monthData, memberCount = MEMBERS.length) {
 }
 
 // ==========================================================================
-// 2. WEEKLY FUND CALCULATION
+// 2. WEEKLY FUND CALCULATION (Supports per-week custom amounts)
 // ==========================================================================
+export function getWeeklyTargets(monthData) {
+  const baseRate = Number(monthData?.weeklyTargetPerPerson) || 150;
+  const raw = monthData?.weeklyTargets || {};
+  const round2 = (v) => Math.round(v * 100) / 100;
+  const pick = (k) => {
+    const v = raw?.[k];
+    if (v === undefined || v === null || v === "") return round2(baseRate);
+    const num = Number(v);
+    return Number.isFinite(num) && num >= 0 ? round2(num) : round2(baseRate);
+  };
+  return {
+    w1: pick("w1"),
+    w2: pick("w2"),
+    w3: pick("w3"),
+    w4: pick("w4")
+  };
+}
+
+export function getWeekTarget(monthData, weekNum) {
+  const targets = getWeeklyTargets(monthData);
+  return targets[`w${weekNum}`] ?? targets.w1;
+}
+
+export function getCumulativeWeekTarget(monthData, weekNum) {
+  const targets = getWeeklyTargets(monthData);
+  let sum = 0;
+  for (let i = 1; i <= Math.min(4, Math.max(0, Number(weekNum) || 0)); i++) {
+    sum += Number(targets[`w${i}`]) || 0;
+  }
+  return Math.round(sum * 100) / 100;
+}
+
+export function isCustomWeeklyTargets(targets) {
+  if (!targets) return false;
+  const vals = [targets.w1, targets.w2, targets.w3, targets.w4].map((v) => Number(v) || 0);
+  return new Set(vals).size > 1;
+}
+
 export function calculateWeeklyFundSummary(monthData) {
   const targetPerWeek = Number(monthData?.weeklyTargetPerPerson) || 150;
+  const weeklyTargets = getWeeklyTargets(monthData);
   const weeklyFund = monthData?.weeklyFund || {};
   const weeks = ["w1", "w2", "w3", "w4"];
+  const fullMonthAmount = Math.round(weeks.reduce((s, w) => s + (weeklyTargets[w] || 0), 0) * 100) / 100;
 
   const perMember = MEMBERS.map((m) => {
     const paidWeeks = weeks.filter((w) => Boolean(weeklyFund?.[w]?.[m.id]));
     const paidCount = paidWeeks.length;
-    const paidAmount = paidCount * targetPerWeek;
-    const fullMonthAmount = weeks.length * targetPerWeek;
+    const paidAmount = Math.round(paidWeeks.reduce((s, w) => s + (weeklyTargets[w] || 0), 0) * 100) / 100;
     return {
       member: m,
       paidWeeks,
       paidCount,
       totalWeeks: weeks.length,
       paidAmount,
-      remainingMonthAmount: Math.max(0, fullMonthAmount - paidAmount)
+      remainingMonthAmount: Math.max(0, Math.round((fullMonthAmount - paidAmount) * 100) / 100)
     };
   });
 
-  const totalCollected = perMember.reduce((sum, item) => sum + item.paidAmount, 0);
-  const totalExpected = MEMBERS.length * weeks.length * targetPerWeek;
+  const totalCollected = Math.round(perMember.reduce((sum, item) => sum + item.paidAmount, 0) * 100) / 100;
+  const totalExpected = Math.round(MEMBERS.length * fullMonthAmount * 100) / 100;
 
   return {
     targetPerWeek,
+    weeklyTargets,
     weeks,
     perMember,
     totalCollected,

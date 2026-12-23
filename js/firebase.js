@@ -229,6 +229,19 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     : legacyDeposits;
 
   const weeklyTargetPerPerson = Number(newNode?.weeklyTargetPerPerson) || 150;
+  const rawTargets = newNode?.weeklyTargets || {};
+  const pickTarget = (k) => {
+    const v = rawTargets?.[k];
+    if (v === undefined || v === null || v === "") return Math.round(weeklyTargetPerPerson * 100) / 100;
+    const num = Number(v);
+    return Number.isFinite(num) && num >= 0 ? Math.round(num * 100) / 100 : Math.round(weeklyTargetPerPerson * 100) / 100;
+  };
+  const weeklyTargets = {
+    w1: pickTarget("w1"),
+    w2: pickTarget("w2"),
+    w3: pickTarget("w3"),
+    w4: pickTarget("w4")
+  };
   const weeklyFund = structuredClone(base.weeklyFund);
   const depositSumByMember = {};
   fundDeposits.forEach((d) => {
@@ -236,10 +249,13 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     depositSumByMember[d.memberId] = (depositSumByMember[d.memberId] || 0) + (Number(d.amount) || 0);
   });
   MEMBERS.forEach((m) => {
-    const totalDep = depositSumByMember[m.id] || 0;
-    const weeksCovered = weeklyTargetPerPerson > 0 ? Math.floor(totalDep / weeklyTargetPerPerson) : 0;
-    for (let i = 1; i <= Math.min(4, weeksCovered); i++) {
-      weeklyFund[`w${i}`][m.id] = true;
+    const totalDep = Math.round((depositSumByMember[m.id] || 0) * 100) / 100;
+    let cumTarget = 0;
+    for (let i = 1; i <= 4; i++) {
+      cumTarget = Math.round((cumTarget + weeklyTargets[`w${i}`]) * 100) / 100;
+      if (totalDep >= cumTarget) {
+        weeklyFund[`w${i}`][m.id] = true;
+      }
     }
   });
 
@@ -313,6 +329,7 @@ function mapLegacyMonthData(monthKey, legacyBill = {}, newNode = {}) {
     memberBills,
     billSlips,
     weeklyTargetPerPerson,
+    weeklyTargets,
     weeklyFund,
     fundDeposits,
     fundWithdrawals: toList(newNode?.fundWithdrawals).map((w, i) => normalizeFundWithdrawalItem(w, w?.id || `fw_${i}`)),
