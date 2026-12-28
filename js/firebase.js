@@ -504,6 +504,43 @@ export async function subscribeMonthData(monthKey, onChange) {
   };
 }
 
+export async function subscribeAllMonthsData(onChange) {
+  const legacyRootRef = ref(db, "bills");
+  const newRootRef = ref(db, "house_months");
+
+  let latestLegacyRoot = {};
+  let latestNewRoot = {};
+
+  const emit = () => {
+    const keys = Array.from(
+      new Set([...Object.keys(latestLegacyRoot || {}), ...Object.keys(latestNewRoot || {})])
+    )
+      .filter((k) => /^\d{4}-\d{2}$/.test(k))
+      .sort();
+
+    const monthsMap = {};
+    keys.forEach((mk) => {
+      monthsMap[mk] = mapLegacyMonthData(mk, latestLegacyRoot?.[mk] || {}, latestNewRoot?.[mk] || {});
+    });
+    onChange(monthsMap);
+  };
+
+  const unsubLegacy = onValue(legacyRootRef, (snap) => {
+    latestLegacyRoot = snap.exists() ? snap.val() : {};
+    emit();
+  });
+
+  const unsubNew = onValue(newRootRef, (snap) => {
+    latestNewRoot = snap.exists() ? snap.val() : {};
+    emit();
+  });
+
+  return () => {
+    unsubLegacy();
+    unsubNew();
+  };
+}
+
 export async function subscribeHouseGlobal(onChange) {
   const settingsRef = ref(db, "house_settings");
   const unsub = onValue(settingsRef, (snap) => {
