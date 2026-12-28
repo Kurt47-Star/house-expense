@@ -571,16 +571,23 @@ function computeRealBankSummary(monthData) {
   };
 }
 
-// คำนวณยอดเงินในบัญชีจริงแบบต่อเนื่องทบยอดทุกเดือน (ไม่ขึ้นอยู่กับเดือนที่กำลังเปิดดู)
-function computeCumulativeRealBankSummary(allMonthsData = {}, activeMonthKey = "", activeMonthData = null) {
+// เริ่มนับยอดสะสมต่อเนื่องตั้งแต่เดือนธันวาคม 2026 เป็นต้นไป (ไม่รวมข้อมูลเก่าก่อน ธ.ค. 2026)
+const CUMULATIVE_START_MONTH = "2026-12";
+
+function getCumulativeMonthEntries(allMonthsData = {}, activeMonthKey = "", activeMonthData = null) {
   const merged = { ...(allMonthsData || {}) };
   if (activeMonthKey && activeMonthData) {
     merged[activeMonthKey] = activeMonthData;
   }
+  return Object.keys(merged)
+    .filter((k) => /^\d{4}-\d{2}$/.test(k) && k >= CUMULATIVE_START_MONTH && merged[k])
+    .sort()
+    .map((k) => [k, merged[k]]);
+}
 
-  const keys = Object.keys(merged)
-    .filter((k) => /^\d{4}-\d{2}$/.test(k) && merged[k])
-    .sort();
+// คำนวณยอดเงินในบัญชีจริงแบบต่อเนื่องทบยอดตั้งแต่ ธ.ค. 2026 เป็นต้นไป (ไม่ขึ้นอยู่กับเดือนที่กำลังเปิดดู)
+function computeCumulativeRealBankSummary(allMonthsData = {}, activeMonthKey = "", activeMonthData = null) {
+  const entries = getCumulativeMonthEntries(allMonthsData, activeMonthKey, activeMonthData);
 
   const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
   let billsHolding = 0;
@@ -588,8 +595,8 @@ function computeCumulativeRealBankSummary(allMonthsData = {}, activeMonthKey = "
   let fuelHolding = 0;
   const monthBreakdown = [];
 
-  keys.forEach((mk) => {
-    const s = computeRealBankSummary(merged[mk]);
+  entries.forEach(([mk, mData]) => {
+    const s = computeRealBankSummary(mData);
     billsHolding = round2(billsHolding + s.billsHolding);
     fundHolding = round2(fundHolding + s.fundHolding);
     fuelHolding = round2(fuelHolding + s.fuelHolding);
@@ -615,9 +622,44 @@ function computeCumulativeRealBankSummary(allMonthsData = {}, activeMonthKey = "
     fundHolding,
     fuelHolding,
     expectedBankBalance,
-    monthCount: Math.max(1, monthBreakdown.length || keys.length),
+    monthCount: Math.max(1, monthBreakdown.length || entries.length),
     monthBreakdown
   };
+}
+
+// คำนวณยอดกองกลางสะสมต่อเนื่องตั้งแต่ ธ.ค. 2026 เป็นต้นไป
+function computeCumulativeFundSummary(allMonthsData = {}, activeMonthKey = "", activeMonthData = null) {
+  const entries = getCumulativeMonthEntries(allMonthsData, activeMonthKey, activeMonthData);
+  const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+  let totalCollected = 0;
+  let totalWithdrawals = 0;
+
+  entries.forEach(([, mData]) => {
+    const df = computeDepositDrivenFund(mData);
+    totalCollected = round2(totalCollected + df.totalCollected);
+    totalWithdrawals = round2(totalWithdrawals + df.totalWithdrawals);
+  });
+
+  return {
+    totalCollected,
+    totalWithdrawals,
+    netBalance: round2(totalCollected - totalWithdrawals),
+    monthCount: Math.max(1, entries.length)
+  };
+}
+
+// คำนวณยอดสำรองจ่ายและรอเคลียร์สะสมต่อเนื่องตั้งแต่ ธ.ค. 2026 เป็นต้นไป
+function computeCumulativeSettlementPlan(allMonthsData = {}, activeMonthKey = "", activeMonthData = null) {
+  const entries = getCumulativeMonthEntries(allMonthsData, activeMonthKey, activeMonthData);
+  const advances = [];
+  const settlements = [];
+
+  entries.forEach(([, mData]) => {
+    advances.push(...cleanList(mData?.advances));
+    settlements.push(...cleanList(mData?.settlements));
+  });
+
+  return calculateSettlementPlan({ advances, settlements });
 }
 
 function getUserPrefs(userId = state.currentUserId) {
@@ -1694,12 +1736,7 @@ function renderDockBadges() {
     if (!myFundStatus.isPaid) {
       myFundWeeklyCount = Math.max(1, myFundStatus.unpaidWeeksCount || 1);
     }
-    const cleanMonthForSettle = {
-      ...state.monthData,
-      advances: cleanList(state.monthData.advances),
-      settlements: cleanList(state.monthData.settlements)
-    };
-    const settle = calculateSettlementPlan(cleanMonthForSettle);
+    const settle = computeCumulativeSettlementPlan(state.allMonthsData, state.monthKey, state.monthData);
     mySettleOwedCount = settle.transfers.filter((t) => t.from?.id === meId).length;
   }
   const myFundActions = myFundWeeklyCount + mySettleOwedCount;
@@ -1879,8 +1916,9 @@ function renderHomeTab() {
     }
   }
 
-  // Weekly Shared Fund Card on Home: ALWAYS show balance + immediate unpaid prompt for current week
+  // Weekly Shared Fund Card on Home: ALWAYS show cumulative balance (from Dec 2026+) + immediate unpaid prompt for current week
   const df = computeDepositDrivenFund(state.monthData);
+  const cumFund = computeCumulativeFundSummary(state.allMonthsData, state.monthKey, state.monthData);
   const me = getActiveMember();
   const myStatus = df.getWeekStatus(me.id, curWk);
   const paidCount = MEMBERS.filter((m) => df.getWeekStatus(m.id, curWk).isPaid).length;
@@ -1892,7 +1930,7 @@ function renderHomeTab() {
           <span class="text-xs font-bold t-accent">💎 กองกลางคงเหลือ</span>
           <span class="text-[9px] font-bold px-2 py-0.5 rounded-full apple-sub t-accent">สัปดาห์ที่ ${curWk}</span>
         </div>
-        <div class="text-3xl font-black t-main mt-0.5">${formatBaht(df.netBalance)}</div>
+        <div class="text-3xl font-black t-main mt-0.5">${formatBaht(cumFund.netBalance)}</div>
       </div>
       <button id="goFundFromHomeBtn" type="button" class="apple-sub px-2.5 py-1.5 rounded-full text-[10px] font-bold t-accent active:scale-95 transition">ดูทั้งหมด ›</button>
     </div>
@@ -2194,15 +2232,11 @@ function renderBillsTab() {
 function renderFundTab() {
   if (!state.monthData) return;
   const df = computeDepositDrivenFund(state.monthData);
-  const cleanMonthForSettle = {
-    ...state.monthData,
-    advances: cleanList(state.monthData.advances),
-    settlements: cleanList(state.monthData.settlements)
-  };
-  const settle = calculateSettlementPlan(cleanMonthForSettle);
+  const cumFund = computeCumulativeFundSummary(state.allMonthsData, state.monthKey, state.monthData);
+  const settle = computeCumulativeSettlementPlan(state.allMonthsData, state.monthKey, state.monthData);
   const pendingSettleAmt = settle.transfers.reduce((s, t) => s + t.amount, 0);
 
-  document.getElementById("kpiBankCash").textContent = formatBaht(df.netBalance);
+  document.getElementById("kpiBankCash").textContent = formatBaht(cumFund.netBalance);
   document.getElementById("kpiOwedBack").textContent = formatBaht(settle.totalAdvances);
   document.getElementById("kpiUsableCash").textContent = formatBaht(pendingSettleAmt);
 
@@ -2333,7 +2367,7 @@ function renderFundTab() {
     <div class="hero-card p-4 space-y-2.5">
       <div>
         <div class="text-xs font-bold t-accent">⚖️ เคลียร์ยอดสำรองจ่าย (คืนจากกองกลาง)</div>
-        <div class="text-[11px] t-muted mt-0.5">รวมสำรองจ่ายเดือนนี้ ${formatBaht(settle.totalAdvances)} • กองกลางคงเหลือ <strong class="${df.netBalance > 0 ? "t-success" : "t-danger"}">${formatBaht(df.netBalance)}</strong></div>
+        <div class="text-[11px] t-muted mt-0.5">รวมสำรองจ่ายสะสม ${formatBaht(settle.totalAdvances)} • กองกลางคงเหลือ <strong class="${cumFund.netBalance > 0 ? "t-success" : "t-danger"}">${formatBaht(cumFund.netBalance)}</strong></div>
       </div>
       <div class="grid grid-cols-2 gap-2">
         <button id="openFundWithdrawBtn2" type="button" class="apple-sub py-2.5 px-2 rounded-xl text-xs font-bold t-accent">💸 เบิกกองกลาง</button>
@@ -2755,7 +2789,7 @@ function renderBankTab() {
       <div>
         <div class="flex items-center gap-1.5 flex-wrap">
           <span class="text-[11px] text-sky-100">ยอดเงินบ้านที่ควรมีในบัญชีตอนนี้</span>
-          <span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-white/20 text-white">ทบยอดต่อเนื่องทุกเดือน${bank.monthCount > 1 ? ` (${bank.monthCount} เดือน)` : ""}</span>
+          <span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-white/20 text-white">ทบยอดตั้งแต่ ธ.ค. 2026${bank.monthCount > 1 ? ` (${bank.monthCount} เดือน)` : ""}</span>
         </div>
         <div class="text-3xl font-black tracking-tight mt-0.5">${mask(bank.expectedBankBalance)}</div>
       </div>
@@ -5288,8 +5322,8 @@ function openMemberFundSlipsSheet(memberId, weekNum) {
 function openSettlementPaySheet(fromId, toId, amount) {
   playMicroSound("tap");
   const toM = getMemberById(toId);
-  const df = computeDepositDrivenFund(state.monthData);
-  const fundBalance = Math.max(0, df.netBalance);
+  const cumFund = computeCumulativeFundSummary(state.allMonthsData, state.monthKey, state.monthData);
+  const fundBalance = Math.max(0, cumFund.netBalance);
   const defaultPay = Math.round((Number(amount) || 0) * 100) / 100;
   let userEditedAmt = false;
   let isSaving = false;
@@ -5304,7 +5338,7 @@ function openSettlementPaySheet(fromId, toId, amount) {
         </div>
         <div class="text-right">
           <div class="text-[10px] t-muted">กองกลางคงเหลือ</div>
-          <div class="text-sm font-black ${df.netBalance >= defaultPay ? "t-success" : "t-warning"}">${formatBaht(df.netBalance)}</div>
+          <div class="text-sm font-black ${cumFund.netBalance >= defaultPay ? "t-success" : "t-warning"}">${formatBaht(cumFund.netBalance)}</div>
         </div>
       </div>
       <div class="pt-1 border-t space-y-1.5" style="border-color: var(--card-border);">
@@ -6204,7 +6238,8 @@ async function bootstrap() {
 
   state.unsubAllMonths = await subscribeAllMonthsData((monthsMap) => {
     state.allMonthsData = monthsMap || {};
-    renderBankTab();
+    if (state.monthData) renderAllViews();
+    else renderBankTab();
   });
 
   await bindMonthSubscription();
