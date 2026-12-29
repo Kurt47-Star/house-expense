@@ -130,6 +130,7 @@ export function createDefaultGlobalData() {
     stats,
     billDueDays: { ...DEFAULT_BILL_DUE_DAYS },
     bankInfo: {
+      promptPayId: HOUSE_PROMPTPAY_ID,
       landlordName: "นางอุษณีย์ คูสกุลรัตน์",
       landlordBank: "กรุงศรี",
       landlordAccount: "1710006477",
