@@ -722,13 +722,26 @@ function copyText(text, label = "ข้อมูล") {
   showIsland(`คัดลอก${label} (${text}) แล้ว`, "📋");
 }
 
+const DEFAULT_BANK_ADMIN_PIN = "gravitationalwave14092015";
+
+function getBankAdminPin() {
+  const saved = String(state.globalData?.bankInfo?.adminPin || "").trim();
+  return saved.length >= 4 ? saved : DEFAULT_BANK_ADMIN_PIN;
+}
+
 function getHousePromptPayId() {
   const saved = String(state.globalData?.bankInfo?.promptPayId || "").replace(/[^0-9]/g, "");
   return saved.length === 10 || saved.length === 13 ? saved : HOUSE_PROMPTPAY_ID;
 }
 
+function maskPromptPayId(id = getHousePromptPayId()) {
+  const clean = String(id || "").replace(/[^0-9]/g, "");
+  if (clean.length <= 4) return clean;
+  return `${"x".repeat(clean.length - 4)}${clean.slice(-4)}`;
+}
+
 function copyPromptPayId() {
-  copyText(getHousePromptPayId(), "เลขพร้อมเพย์");
+  showIsland(`ปกปิดเลขพร้อมเพย์ (${maskPromptPayId()}) เพื่อความปลอดภัย กรุณาสแกน QR`, "🔒");
 }
 
 // ==========================================================================
@@ -2785,7 +2798,7 @@ function renderBankTab() {
           <span class="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center text-base font-black">🏦</span>
           <div>
             <div class="text-[11px] font-bold text-sky-100">Krungthai NEXT • บัญชีพักเงินบ้าน</div>
-            <div class="text-[10px] text-sky-200">พร้อมเพย์ ${getHousePromptPayId()}</div>
+            <div class="text-[10px] text-sky-200 tracking-wider">พร้อมเพย์ ${maskPromptPayId()}</div>
           </div>
         </div>
         <button id="toggleHideBankBtn" type="button" class="px-2.5 py-1 rounded-full bg-white/15 text-xs font-bold active:scale-90 transition">${state.hideBankBalance ? "🙈 ซ่อนอยู่" : "👁️ แสดงยอด"}</button>
@@ -2913,42 +2926,114 @@ function renderBankTab() {
 
 function openEditBankInfoSheet() {
   playMicroSound("tap");
-  const info = state.globalData?.bankInfo || { promptPayId: HOUSE_PROMPTPAY_ID, landlordName: "", landlordBank: "", landlordAccount: "", aisFibreId: "" };
+  openSheet(
+    "🔐 ยืนยันรหัสผ่านก่อนแก้ไขบัญชีบ้าน",
+    `<div class="space-y-3">
+      <div class="text-xs t-muted">กรุณากรอกรหัสผ่านผู้ดูแลเพื่อเข้าถึงเลขพร้อมเพย์, บัญชีเจ้าของบ้าน และรหัส AIS Fibre</div>
+      <div class="apple-sub rounded-2xl p-3 space-y-1.5 border" style="border-color: var(--accent);">
+        <div class="flex items-center justify-between gap-2">
+          <label class="text-[11px] font-bold t-accent">🔑 รหัสผ่านผู้ดูแล</label>
+          <button id="biTogglePinVisBtn" type="button" class="apple-sub px-2 py-0.5 rounded-lg text-[10px] font-bold t-muted">👁️ แสดงรหัส</button>
+        </div>
+        <input id="biPinInput" type="password" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="กรอกรหัสผ่าน..." class="w-full rounded-xl px-3 py-2.5 text-center text-sm font-bold tracking-wider t-main outline-none" style="background: var(--card-solid);" />
+      </div>
+      <button id="biUnlockBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold">🔓 ปลดล็อกเพื่อแก้ไข</button>
+    </div>`,
+    `พร้อมเพย์ปัจจุบัน: ${maskPromptPayId()}`
+  );
+  const pinInput = document.getElementById("biPinInput");
+  const togglePinBtn = document.getElementById("biTogglePinVisBtn");
+  const unlockBtn = document.getElementById("biUnlockBtn");
+  setTimeout(() => pinInput?.focus(), 60);
+
+  togglePinBtn?.addEventListener("click", () => {
+    playMicroSound("tap");
+    const isHidden = pinInput.type === "password";
+    pinInput.type = isHidden ? "text" : "password";
+    togglePinBtn.textContent = isHidden ? "🙈 ซ่อนรหัส" : "👁️ แสดงรหัส";
+  });
+
+  const tryUnlock = () => {
+    const entered = String(pinInput?.value || "").trim();
+    const expected = getBankAdminPin();
+    if (!entered || entered !== expected) {
+      playMicroSound("alert");
+      triggerHaptic([30, 40, 30]);
+      if (unlockBtn) {
+        unlockBtn.classList.remove("is-error");
+        void unlockBtn.offsetWidth;
+        unlockBtn.classList.add("is-error");
+        setTimeout(() => unlockBtn.classList.remove("is-error"), 420);
+      }
+      if (pinInput) { pinInput.value = ""; pinInput.focus(); }
+      return showIsland("❌ รหัสผ่านไม่ถูกต้อง", "🔒");
+    }
+    playMicroSound("success");
+    openEditBankInfoSheetUnlocked();
+  };
+
+  unlockBtn?.addEventListener("click", tryUnlock);
+  pinInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); tryUnlock(); }
+  });
+}
+
+function openEditBankInfoSheetUnlocked() {
+  const info = state.globalData?.bankInfo || { promptPayId: HOUSE_PROMPTPAY_ID, landlordName: "", landlordBank: "", landlordAccount: "", aisFibreId: "", adminPin: DEFAULT_BANK_ADMIN_PIN };
   const curPromptPay = getHousePromptPayId();
   openSheet(
     "✏️ แก้ไขพร้อมเพย์ & ข้อมูลบัญชีบ้าน",
     `<div class="space-y-3">
       <div class="apple-sub rounded-2xl p-3 space-y-1.5 border" style="border-color: var(--accent);">
-        <label class="text-[11px] font-bold t-accent">📱 เลขพร้อมเพย์บัญชีพักเงินบ้าน (ใช้สร้าง PromptPay QR ทุกหน้า)</label>
-        <input id="biPromptPayId" type="tel" inputmode="numeric" maxlength="15" placeholder="เบอร์มือถือ 10 หลัก หรือบัตร ปชช. 13 หลัก" class="w-full rounded-xl px-3 py-2 text-base font-black t-accent outline-none" style="background: var(--card-solid);" value="${curPromptPay}" />
-        <div class="text-[10px] t-muted">เมื่อบันทึกแล้ว QR จ่ายบิลบ้าน, กองกลาง และค่าน้ำมัน จะอัปเดตให้ทุกคนในบ้านทันที</div>
+        <div class="flex items-center justify-between gap-2">
+          <label class="text-[11px] font-bold t-accent">📱 เลขพร้อมเพย์บัญชีพักเงินบ้าน (QR ทุกหน้า)</label>
+          <button id="biTogglePpVisBtn" type="button" class="apple-sub px-2 py-0.5 rounded-lg text-[10px] font-bold t-muted">👁️ แสดงเลข</button>
+        </div>
+        <input id="biPromptPayId" type="password" inputmode="numeric" maxlength="15" autocomplete="off" placeholder="เบอร์มือถือ 10 หลัก หรือบัตร ปชช. 13 หลัก" class="w-full rounded-xl px-3 py-2 text-base font-black t-accent outline-none tracking-wider" style="background: var(--card-solid);" value="${curPromptPay}" />
+        <div class="text-[10px] t-muted">แสดงหน้าเว็บเป็น <strong class="t-main">${maskPromptPayId(curPromptPay)}</strong> (ปกปิดเหลือ 4 ตัวท้ายอัตโนมัติ)</div>
       </div>
       <div><label class="text-[11px] t-muted">ชื่อเจ้าของบ้าน</label><input id="biLandlordName" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" value="${info.landlordName || ""}" /></div>
       <div><label class="text-[11px] t-muted">ธนาคาร</label><input id="biLandlordBank" class="w-full apple-sub rounded-xl px-3 py-2 text-xs t-main outline-none mt-1" value="${info.landlordBank || ""}" /></div>
       <div><label class="text-[11px] t-muted">เลขบัญชีธนาคารเจ้าของบ้าน</label><input id="biLandlordAcc" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-main outline-none mt-1" value="${info.landlordAccount || ""}" /></div>
       <div><label class="text-[11px] t-muted">รหัสสมาชิก AIS Fibre</label><input id="biAisId" class="w-full apple-sub rounded-xl px-3 py-2 text-sm font-bold t-accent outline-none mt-1" value="${info.aisFibreId || ""}" /></div>
+      <div class="pt-1 border-t" style="border-color: var(--card-border);">
+        <label class="text-[11px] t-muted">🔑 เปลี่ยนรหัสผ่านหน้านี้ (4–64 ตัวอักษร • เว้นว่างหากไม่เปลี่ยน)</label>
+        <input id="biNewPinInput" type="password" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="เว้นว่าง = ใช้รหัสเดิม" class="w-full apple-sub rounded-xl px-3 py-2 text-xs font-bold t-main outline-none mt-1" />
+      </div>
       <button id="saveBankInfoBtn" type="button" class="btn-accent w-full py-3 rounded-2xl text-sm font-bold">💾 บันทึกข้อมูลบัญชี</button>
     </div>`
   );
   const ppInput = document.getElementById("biPromptPayId");
-  ppInput?.addEventListener("focus", () => ppInput.select());
+  const toggleBtn = document.getElementById("biTogglePpVisBtn");
+  toggleBtn?.addEventListener("click", () => {
+    playMicroSound("tap");
+    const isHidden = ppInput.type === "password";
+    ppInput.type = isHidden ? "tel" : "password";
+    toggleBtn.textContent = isHidden ? "🙈 ซ่อนเลข" : "👁️ แสดงเลข";
+  });
   document.getElementById("saveBankInfoBtn")?.addEventListener("click", async () => {
     const rawPp = String(ppInput?.value || "").replace(/[^0-9]/g, "");
     if (rawPp.length !== 10 && rawPp.length !== 13) {
       playMicroSound("alert");
       return showIsland("กรุณากรอกเลขพร้อมเพย์ 10 หลัก (เบอร์โทร) หรือ 13 หลัก (บัตร ปชช.)", "⚠️");
     }
+    const newPinRaw = String(document.getElementById("biNewPinInput")?.value || "").trim();
+    if (newPinRaw && (newPinRaw.length < 4 || newPinRaw.length > 64)) {
+      playMicroSound("alert");
+      return showIsland("รหัสผ่านใหม่ต้องมีความยาว 4–64 ตัวอักษร", "⚠️");
+    }
     const bankInfo = {
       promptPayId: rawPp,
       landlordName: document.getElementById("biLandlordName").value.trim(),
       landlordBank: document.getElementById("biLandlordBank").value.trim(),
       landlordAccount: document.getElementById("biLandlordAcc").value.trim(),
-      aisFibreId: document.getElementById("biAisId").value.trim()
+      aisFibreId: document.getElementById("biAisId").value.trim(),
+      adminPin: newPinRaw || getBankAdminPin()
     };
     playMicroSound("success"); closeSheet();
     if (state.globalData) state.globalData.bankInfo = bankInfo;
     renderAllViews();
-    showIsland(`บันทึกเลขพร้อมเพย์ ${rawPp} และข้อมูลบัญชีแล้ว`, "🏦");
+    showIsland(`บันทึกเลขพร้อมเพย์ ${maskPromptPayId(rawPp)} และข้อมูลบัญชีแล้ว`, "🏦");
     await updateGlobalField({ bankInfo });
   });
 }
@@ -3172,7 +3257,7 @@ function renderMoreTab() {
   }
 
   const bankSub = document.getElementById("moreBankInfoSub");
-  if (bankSub) bankSub.textContent = `พร้อมเพย์ ${getHousePromptPayId()} • ${bankInfo.landlordBank || "-"}`;
+  if (bankSub) bankSub.textContent = `พร้อมเพย์ ${maskPromptPayId()} • 🔒 ล็อกรหัสผ่าน`;
 
   const unlocked = getUnlockedAchievementIds();
   document.getElementById("moreAchSub").textContent = `ปลดล็อกแล้ว ${unlocked.length}/${ACHIEVEMENTS.length} รางวัล`;
@@ -3515,14 +3600,14 @@ function openFuelPaySheet(memberId, weekNum) {
   openSheet(
     `⛽ โอนค่าน้ำมัน สัปดาห์ที่ ${weekNum}`,
     `<div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between"><div><div class="text-xs font-bold t-accent">ยอดค่าน้ำมันที่ต้องโอน</div><div class="text-[10px] t-muted">${fl.note}</div></div><div class="text-2xl font-black t-accent">${formatBaht(fl.perPerson)}</div></div>
-    <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5"><div id="fpQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div><div class="min-w-0 flex-1 space-y-1"><div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div><div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${getHousePromptPayId()}</strong></div><button id="fpCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลขพร้อมเพย์</button></div></div>
+    <div class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5"><div id="fpQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div><div class="min-w-0 flex-1 space-y-1"><div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div><div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main tracking-wider">${maskPromptPayId()}</strong></div><div class="text-[10px] t-accent font-semibold pt-0.5">🔒 ปกปิดเลขเพื่อความปลอดภัย • สแกน QR เพื่อโอน</div></div></div>
     <div id="fpSlipUploaderBox"></div>
     <button id="fpConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันโอนค่าน้ำมัน ${formatBaht(fl.perPerson)}</button>`,
     `ผู้โอน: ${member.emoji} ${member.name}`
   );
   const body = document.getElementById("sheetBody");
   setTimeout(() => renderPromptPayQr(body.querySelector("#fpQrCanvas"), fl.perPerson, getHousePromptPayId()), 40);
-  body.querySelector("#fpCopyPpBtn").addEventListener("click", copyPromptPayId);
+  body.querySelector("#fpCopyPpBtn")?.addEventListener("click", copyPromptPayId);
 
   const uploader = createMultiSlipUploader(body.querySelector("#fpSlipUploaderBox"), {
     label: `📎 แนบสลิปโอนค่าน้ำมันของ ${member.name} (เพิ่มได้มากกว่า 1 ใบ)`,
@@ -4647,7 +4732,7 @@ function openHousePaySheet(memberId) {
     <div id="hpLumpBox" class="apple-sub rounded-2xl p-3.5 space-y-2"><div class="text-[11px] font-bold t-accent">📋 รายละเอียดที่มาของยอดที่ต้องโอน:</div><div id="hpLumpList" class="space-y-1.5 text-xs"></div></div>
     <div id="hpSplitBox" class="hidden apple-sub rounded-2xl p-3.5 space-y-2"><div class="text-[11px] font-bold t-muted">ติ๊กเลือกรายการบิลที่จะจ่ายในสลิปนี้:</div><div class="space-y-1.5">${categories.map((c) => `<label class="flex items-center justify-between gap-2 p-2.5 rounded-xl border ${c.paid ? "opacity-55" : "cursor-pointer"}" style="background: var(--card-bg); border-color: var(--card-border);"><div class="flex items-center gap-2 min-w-0"><input type="checkbox" value="${c.key}" data-amt="${c.perPerson}" class="hp-cat-cb w-4 h-4 accent-sky-400 flex-shrink-0" ${c.paid ? "disabled" : "checked"}><span class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background:${c.color};"></span><span class="text-xs font-semibold t-main truncate ${c.paid ? "line-through" : ""}">${c.displayLabel}</span>${c.paid ? '<span class="text-[9px] t-success font-bold flex-shrink-0">จ่ายแล้ว</span>' : ""}</div><span class="text-xs font-extrabold t-accent flex-shrink-0">${formatBaht(c.perPerson)}</span></label>`).join("")}</div></div>
     <div class="apple-sub rounded-2xl p-3.5 flex items-center justify-between"><div><div class="text-xs font-bold t-accent">ยอดที่ต้องโอนรอบนี้</div><div id="hpSummarySub" class="text-[10px] t-muted">รวมทุกรายการที่ค้าง</div></div><div id="hpTotalPreview" class="text-2xl font-black t-accent">0 ฿</div></div>
-    <div id="hpQrBox" class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5"><div id="hpQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm flex items-center justify-center [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div><div class="min-w-0 flex-1 space-y-1"><div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div><div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${getHousePromptPayId()}</strong></div><button id="hpCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลขพร้อมเพย์</button></div></div>
+    <div id="hpQrBox" class="apple-sub rounded-2xl p-3.5 flex items-center gap-3.5"><div id="hpQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm flex items-center justify-center [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div><div class="min-w-0 flex-1 space-y-1"><div class="text-xs font-bold t-main">📱 PromptPay QR (ฝังยอดเป๊ะ)</div><div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main tracking-wider">${maskPromptPayId()}</strong></div><div class="text-[10px] t-accent font-semibold pt-0.5">🔒 ปกปิดเลขเพื่อความปลอดภัย • สแกน QR เพื่อโอน</div></div></div>
     <div id="hpSlipSection" class="space-y-2.5">
       <div id="hpSlipUploaderBox"></div>
       <button id="hpConfirmBtn" type="button" class="btn-accent w-full py-3.5 rounded-2xl text-sm font-bold">✅ ยืนยันแนบสลิป &amp; บันทึกจ่ายบิล</button>
@@ -4706,7 +4791,7 @@ function openHousePaySheet(memberId) {
     });
   }
   body.querySelectorAll(".hp-cat-cb").forEach((cb) => cb.addEventListener("change", refreshTotals));
-  body.querySelector("#hpCopyPpBtn").addEventListener("click", copyPromptPayId);
+  body.querySelector("#hpCopyPpBtn")?.addEventListener("click", copyPromptPayId);
 
   const hpConfirmBtn = body.querySelector("#hpConfirmBtn");
   prepareSendMorphButton(hpConfirmBtn);
@@ -4809,8 +4894,8 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
       <div id="wfQrCanvas" class="bg-white p-2 rounded-xl flex-shrink-0 shadow-sm [&_img]:w-24 [&_img]:h-24 [&_canvas]:w-24 [&_canvas]:h-24"></div>
       <div class="min-w-0 flex-1 space-y-1">
         <div class="text-xs font-bold t-main">📱 PromptPay QR</div>
-        <div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main">${getHousePromptPayId()}</strong></div>
-        <button id="wfCopyPpBtn" type="button" class="mt-1 px-2.5 py-1 rounded-lg text-[10px] font-bold" style="background: var(--accent-soft); color: var(--accent);">📋 คัดลอกเลข</button>
+        <div class="text-[11px] t-muted">พร้อมเพย์: <strong class="t-main tracking-wider">${maskPromptPayId()}</strong></div>
+        <div class="text-[10px] t-accent font-semibold pt-0.5">🔒 ปกปิดเลขเพื่อความปลอดภัย • สแกน QR เพื่อโอน</div>
       </div>
     </div>
     <div class="space-y-2">
@@ -4918,7 +5003,7 @@ function openWeeklyFundPaySheet(memberId, weekNum, suggestedAmount) {
     renderAttachedSlips();
   });
 
-  body.querySelector("#wfCopyPpBtn").addEventListener("click", copyPromptPayId);
+  body.querySelector("#wfCopyPpBtn")?.addEventListener("click", copyPromptPayId);
 
   prepareSendMorphButton(confirmBtn);
   confirmBtn.addEventListener("click", async () => {
